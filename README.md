@@ -103,7 +103,7 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 
 ## GitHub Actions
 
-推送到 `main` 或打开 Pull Request 时，`.github/workflows/ci.yml` 会在 Windows 上跑测试并打包，产物可在对应 Actions 运行页下载。
+推送到 `main` 或打开 Pull Request 时，`.github/workflows/ci.yml` 会在 `windows-2022` 上跑测试并打包，产物可在对应 Actions 运行页下载。当前固定 Flutter 3.24.5，需要 Visual Studio 2022。
 
 打 `v*` 标签并推送后，`.github/workflows/release.yml` 会发布 GitHub Release，附带安装包和便携 zip：
 
