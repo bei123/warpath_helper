@@ -18,7 +18,7 @@ $env:APP_VERSION = $Version
 Write-Host "Building version $Version"
 
 & (Join-Path $PSScriptRoot "fetch-ocr-model.ps1")
-if ($LASTEXITCODE -ne 0) { throw "fetch OCR model failed" }
+if (-not $?) { throw "fetch OCR model failed" }
 
 Push-Location $Root
 cargo test
@@ -38,7 +38,7 @@ if ($LASTEXITCODE -ne 0) { throw "flutter analyze failed" }
 Pop-Location
 
 & (Join-Path $Root "package.ps1")
-if ($LASTEXITCODE -ne 0) { throw "package.ps1 failed" }
+if (-not $?) { throw "package.ps1 failed" }
 
 $DistRoot = Join-Path $Root "dist"
 $Portable = Join-Path $DistRoot "warpath_helper"

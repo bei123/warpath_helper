@@ -45,3 +45,4 @@ for ($attempt = 1; $attempt -le 3; $attempt++) {
 
 if (-not $ok) { throw "Failed to fetch OCR model" }
 Write-Host "OCR model saved to $Dest"
+exit 0

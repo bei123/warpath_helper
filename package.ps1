@@ -31,7 +31,7 @@ $Model = Join-Path $Root ".deps\rapidocr_onnxruntime\models\ch_PP-OCRv3_rec_infe
 if (-not (Test-Path $Model)) {
     Write-Host "OCR model missing, fetching..."
     & (Join-Path $Root "scripts\fetch-ocr-model.ps1")
-    if ($LASTEXITCODE -ne 0) { throw "fetch OCR model failed" }
+    if (-not $?) { throw "fetch OCR model failed" }
 }
 
 Write-Host "Building Rust backend..."
