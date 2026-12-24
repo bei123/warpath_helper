@@ -19,6 +19,20 @@ $Iscc = @(
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $Iscc) {
+    $isccCmd = Get-Command iscc -ErrorAction SilentlyContinue
+    if ($isccCmd) { $Iscc = $isccCmd.Source }
+}
+
+$Version = $env:APP_VERSION
+if (-not $Version) { $Version = "1.0.0" }
+
+$Model = Join-Path $Root ".deps\rapidocr_onnxruntime\models\ch_PP-OCRv3_rec_infer.onnx"
+if (-not (Test-Path $Model)) {
+    Write-Host "OCR model missing, fetching..."
+    & (Join-Path $Root "scripts\fetch-ocr-model.ps1")
+    if ($LASTEXITCODE -ne 0) { throw "fetch OCR model failed" }
+}
 
 Write-Host "Building Rust backend..."
 Push-Location $Root
@@ -82,7 +96,7 @@ if (-not $Iscc) {
 
 Write-Host "Building installer..."
 $Iss = Join-Path $Root "installer\warpath_helper.iss"
-& $Iscc $Iss
+& $Iscc "/DMyAppVersion=`"$Version`"" $Iss
 if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
 
 Get-ChildItem $DistRoot -Filter "*.exe" | Select-Object Name, Length, FullName

@@ -64,7 +64,11 @@ OCR 模型开发时放在：
 .deps\rapidocr_onnxruntime\models\ch_PP-OCRv3_rec_infer.onnx
 ```
 
-发行包会把它复制到 `models\`。
+发行包会把它复制到 `models\`。模型不进仓库，可用下面的脚本下载并校验：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\fetch-ocr-model.ps1
+```
 
 ## 本地运行
 
@@ -94,6 +98,21 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 
 - `dist\warpath_helper\`
 - `dist\战火勋章助手-Setup-1.0.0.exe`
+
+可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.0.1"`。
+
+## GitHub Actions
+
+推送到 `main` 或打开 Pull Request 时，`.github/workflows/ci.yml` 会在 Windows 上跑测试并打包，产物可在对应 Actions 运行页下载。
+
+打 `v*` 标签并推送后，`.github/workflows/release.yml` 会发布 GitHub Release，附带安装包和便携 zip：
+
+```powershell
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+也可以在 Actions 页面手动运行 Release，并填写标签名。
 
 ## 命令行
 
@@ -146,7 +165,9 @@ ui\                  Flutter 界面
 samples\             识别样例图
 assets\              OCR 字符表
 installer\           Inno Setup 脚本
+scripts\             OCR 模型下载和 CI 打包
 package.ps1          编译并打包
+.github\workflows\   自动构建和发行
 learned\             运行中学习到的目标名称
 failures\            失败截图
 warpath_reports\     数据分析输出
