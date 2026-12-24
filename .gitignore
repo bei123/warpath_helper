@@ -1,0 +1,23 @@
+/target
+/dist
+/_baseline
+**/*.pdb
+
+# Python
+__pycache__/
+*.py[cod]
+.deps/
+
+# Runtime / generated
+/warpath_reports/
+/failures/
+/learned/
+
+# Local editor / OS
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+Desktop.ini
+~$*.xlsx
+~$*.xls
