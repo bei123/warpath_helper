@@ -27,7 +27,7 @@ if (-not $Iscc) {
 $Version = $env:APP_VERSION
 if (-not $Version) { $Version = "1.0.0" }
 
-$Model = Join-Path $Root ".deps\rapidocr_onnxruntime\models\ch_PP-OCRv3_rec_infer.onnx"
+$Model = Join-Path $Root "models\ch_PP-OCRv3_rec_infer.onnx"
 if (-not (Test-Path $Model)) {
     Write-Host "OCR model missing, fetching..."
     & (Join-Path $Root "scripts\fetch-ocr-model.ps1")
@@ -68,7 +68,7 @@ if (Test-Path $DirectML) {
 
 Copy-Item (Join-Path $Root "samples") (Join-Path $Dist "samples") -Recurse -Force
 New-Item -ItemType Directory -Path (Join-Path $Dist "models") | Out-Null
-Copy-Item (Join-Path $Root ".deps\rapidocr_onnxruntime\models\ch_PP-OCRv3_rec_infer.onnx") (Join-Path $Dist "models") -Force
+Copy-Item (Join-Path $Root "models\ch_PP-OCRv3_rec_infer.onnx") (Join-Path $Dist "models") -Force
 New-Item -ItemType Directory -Path (Join-Path $Dist "assets") | Out-Null
 Copy-Item (Join-Path $Root "assets\ppocr_chars.txt") (Join-Path $Dist "assets") -Force
 if (Test-Path (Join-Path $Root "learned")) {

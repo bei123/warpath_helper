@@ -8,7 +8,7 @@ fn load(i: u32) -> warpath_helper::frame::Bgr {
 }
 
 #[test]
-fn sample_inspect_matches_python_baseline() {
+fn sample_inspect_matches_expected_points() {
     let vision = Vision::load().unwrap();
     let expect = [
         (1, vec![("close", (1868, 80))]),

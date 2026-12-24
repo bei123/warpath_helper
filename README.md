@@ -61,10 +61,10 @@ dist\warpath_helper\warpath_helper_ui.exe
 OCR 模型开发时放在：
 
 ```text
-.deps\rapidocr_onnxruntime\models\ch_PP-OCRv3_rec_infer.onnx
+models\ch_PP-OCRv3_rec_infer.onnx
 ```
 
-发行包会把它复制到 `models\`。模型不进仓库，可用下面的脚本下载并校验：
+发行包会把它复制到发行目录的 `models\`。模型不进仓库，可用下面的脚本下载并校验：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\fetch-ocr-model.ps1
@@ -168,12 +168,11 @@ installer\           Inno Setup 脚本
 scripts\             OCR 模型下载和 CI 打包
 package.ps1          编译并打包
 .github\workflows\   自动构建和发行
+models\              OCR 模型（本地生成，不进仓库）
 learned\             运行中学习到的目标名称
 failures\            失败截图
 warpath_reports\     数据分析输出
 ```
-
-仓库里还留有早期 Python 脚本（`shua.py`、`auto.py` 等），当前发行流程以 Rust 后端和 Flutter 界面为准。
 
 ## 说明
 

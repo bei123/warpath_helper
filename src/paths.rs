@@ -26,12 +26,5 @@ pub fn sample_path(root: &Path, name: &str) -> PathBuf {
 }
 
 pub fn rec_model_path(root: &Path) -> PathBuf {
-    let packaged = root.join("models").join("ch_PP-OCRv3_rec_infer.onnx");
-    if packaged.is_file() {
-        return packaged;
-    }
-    root.join(".deps")
-        .join("rapidocr_onnxruntime")
-        .join("models")
-        .join("ch_PP-OCRv3_rec_infer.onnx")
+    root.join("models").join("ch_PP-OCRv3_rec_infer.onnx")
 }

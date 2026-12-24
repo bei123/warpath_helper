@@ -1,12 +1,8 @@
 /target
 /dist
-/_baseline
+/models
+/.deps
 **/*.pdb
-
-# Python
-__pycache__/
-*.py[cod]
-.deps/
 
 # Runtime / generated
 /warpath_reports/

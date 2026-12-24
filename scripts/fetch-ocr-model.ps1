@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
-$DestDir = Join-Path $Root ".deps\rapidocr_onnxruntime\models"
+$DestDir = Join-Path $Root "models"
 $Dest = Join-Path $DestDir "ch_PP-OCRv3_rec_infer.onnx"
 $ExpectedHash = "897A3EDEDB38FEE0DAE2C1CCEE38241F37DF202C9509E3ABCA02E9217C5EE615"
 $ExpectedSize = 10690752
