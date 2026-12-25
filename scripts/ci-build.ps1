@@ -41,6 +41,8 @@ Pop-Location
 if (-not $?) { throw "package.ps1 failed" }
 
 $DistRoot = Join-Path $Root "dist"
+$Setup = Join-Path $DistRoot "warpath_helper-Setup-$Version.exe"
+if (-not (Test-Path $Setup)) { throw "installer not found: $Setup" }
 $Portable = Join-Path $DistRoot "warpath_helper"
 $Zip = Join-Path $DistRoot "warpath_helper-$Version-windows-x64.zip"
 if (Test-Path $Zip) { Remove-Item $Zip -Force }

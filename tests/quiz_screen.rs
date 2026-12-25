@@ -279,4 +279,11 @@ fn screenshot_reads_latest_live_misses() {
 
     let rank = load_bgr(&sample_path(&project_root(), "quiz_rank.png")).unwrap();
     assert!(recognize(&rank, &bank).is_err());
+
+    let fade = load_bgr(&sample_path(&project_root(), "quiz_uranium_fade.png")).unwrap();
+    if let Ok(hit) = recognize(&fade, &bank) {
+        eprintln!("fade q={} opts={:?}", hit.ocr_question, hit.options);
+        assert!(hit.answer.is_empty(), "{}", hit.ocr_question);
+        assert!(!hit.ocr_question.contains("贫铀") && !hit.ocr_question.contains("坦克"), "{}", hit.ocr_question);
+    }
 }

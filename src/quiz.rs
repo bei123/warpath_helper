@@ -102,6 +102,8 @@ pub fn run(args: QuizArgs) -> Result<()> {
     let mut clicked = String::new();
     let mut learned = String::new();
     let mut cache: Option<QuizHit> = None;
+    let mut stable_text = String::new();
+    let mut stable_count = 0u8;
     let mut last_stamp = 0u64;
     let mut last_ok = false;
     let mut last_attempt = Instant::now() - Duration::from_secs(1);
@@ -114,20 +116,23 @@ pub fn run(args: QuizArgs) -> Result<()> {
         let started = Instant::now();
         match host.capture_latest() {
             Ok(frame) => {
-                if let Some(choice) = scan_reveal_choice(&frame) {
-                    if let Some(hit) = reveal_hit(cache.as_ref(), &choice) {
-                        if hit.ocr_question != learned && usable_answer(&hit.answer) {
-                            learned = hit.ocr_question.clone();
-                            remember_answer(&mut bank, &hit.ocr_question, &hit.answer);
-                            finish_miss(&frame, &hit);
-                            report(&hit);
-                            crate::logln!("揭晓记录用时 {} ms", started.elapsed().as_millis());
+                if quiz_frame_ready(&frame) {
+                    if let Some(choice) = scan_reveal_choice(&frame) {
+                        if let Some(hit) = reveal_hit(cache.as_ref(), &choice) {
+                            if hit.ocr_question != learned && usable_answer(&hit.answer) {
+                                learned = hit.ocr_question.clone();
+                                remember_answer(&mut bank, &hit.ocr_question, &hit.answer);
+                                finish_miss(&frame, &hit);
+                                report(&hit);
+                                crate::logln!("揭晓记录用时 {} ms", started.elapsed().as_millis());
+                            }
                         }
                     }
                 }
                 let stamp = region_stamp(&frame);
                 let waiting_reveal = cache.as_ref().is_some_and(|hit| !hit.ocr_question.is_empty() && hit.ocr_question != learned);
-                if args.watch && !waiting_reveal && stamp == last_stamp && (last_ok || last_attempt.elapsed() < Duration::from_millis(180)) {
+                let waiting_stable = args.watch && stable_count < 2;
+                if args.watch && !waiting_reveal && !waiting_stable && stamp == last_stamp && (last_ok || last_attempt.elapsed() < Duration::from_millis(180)) {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 }
@@ -135,9 +140,20 @@ pub fn run(args: QuizArgs) -> Result<()> {
                 last_attempt = Instant::now();
                 match recognize(&frame, &bank) {
                     Ok(hit) => {
+                        if question_formed(&hit.ocr_question) {
+                            if similarity(&stable_text, &hit.ocr_question) >= 0.78 {
+                                stable_count = stable_count.saturating_add(1);
+                            } else {
+                                stable_text = hit.ocr_question.clone();
+                                stable_count = 1;
+                            }
+                        } else {
+                            stable_count = 0;
+                        }
+                        let ready = !args.watch || stable_count >= 2;
                         let key = format!("{}|{}", hit.ocr_question, hit.choice.as_deref().unwrap_or(""));
                         let mut clicked_now = false;
-                        if args.click && !hit.revealed && key != clicked && !hit.ocr_question.is_empty() {
+                        if ready && args.click && !hit.revealed && key != clicked && !hit.ocr_question.is_empty() {
                             match click_hit(&host, &frame, &hit) {
                                 Ok(true) => {
                                     clicked = key.clone();
@@ -156,15 +172,16 @@ pub fn run(args: QuizArgs) -> Result<()> {
                         } else {
                             last_ok = hit.choice.is_some();
                         }
-                        if readable_question(&hit.ocr_question) && keep_cache(cache.as_ref(), &hit) {
+                        if ready && question_formed(&hit.ocr_question) && keep_cache(cache.as_ref(), &hit) {
                             cache = Some(hit.clone());
                         }
-                        if hit.revealed && usable_answer(&hit.answer) && hit.ocr_question != learned {
+                        if ready && hit.revealed && usable_answer(&hit.answer) && hit.ocr_question != learned {
                             learned = hit.ocr_question.clone();
-                            remember_answer(&mut bank, &hit.ocr_question, &hit.answer);
+                            let answer = reveal_answer(cache.as_ref(), &hit);
+                            remember_answer(&mut bank, &hit.ocr_question, &answer);
                             finish_miss(&frame, &hit);
                         }
-                        if key != previous && readable_question(&hit.ocr_question) {
+                        if ready && key != previous && question_formed(&hit.ocr_question) {
                             previous = key;
                             if hit.answer.is_empty() {
                                 record_miss(&frame, &hit);
@@ -256,7 +273,7 @@ fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool> {
 }
 
 fn record_miss(frame: &Bgr, hit: &QuizHit) {
-    if hit.ocr_question.is_empty() || (!hit.answer.is_empty() && !hit.revealed) {
+    if !question_formed(&hit.ocr_question) || (!hit.answer.is_empty() && !hit.revealed) {
         return;
     }
     let dir = project_root().join("quiz_misses");
@@ -295,18 +312,19 @@ fn miss_text(hit: &QuizHit) -> String {
 
 fn reveal_hit(cache: Option<&QuizHit>, choice: &str) -> Option<QuizHit> {
     let cache = cache?;
-    if cache.ocr_question.is_empty() {
+    if !question_formed(&cache.ocr_question) {
         return None;
     }
     let index = ["A", "B", "C", "D"].iter().position(|label| *label == choice)?;
     let answer = cache
         .options
         .get(index)
+        .map(|text| clean_answer(text))
         .filter(|text| usable_answer(text))
-        .cloned()
         .or_else(|| {
-            if cache.choice.as_deref() == Some(choice) && usable_answer(&cache.answer) {
-                Some(cache.answer.clone())
+            if cache.choice.as_deref() == Some(choice) {
+                let cleaned = clean_answer(&cache.answer);
+                usable_answer(&cleaned).then_some(cleaned)
             } else {
                 None
             }
@@ -316,6 +334,15 @@ fn reveal_hit(cache: Option<&QuizHit>, choice: &str) -> Option<QuizHit> {
     hit.choice = Some(choice.to_string());
     hit.revealed = true;
     Some(hit)
+}
+
+fn reveal_answer(cache: Option<&QuizHit>, hit: &QuizHit) -> String {
+    if let Some(choice) = hit.choice.as_deref() {
+        if let Some(revealed) = reveal_hit(cache, choice) {
+            return revealed.answer;
+        }
+    }
+    clean_answer(&hit.answer)
 }
 
 fn finish_miss(frame: &Bgr, hit: &QuizHit) {
@@ -332,28 +359,38 @@ fn finish_miss(frame: &Bgr, hit: &QuizHit) {
 }
 
 fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
-    if question.is_empty() || !usable_answer(answer) || !readable_question(question) {
+    let answer = clean_answer(answer);
+    if !question_formed(question) || !usable_answer(&answer) {
         return;
     }
-    if let Some(index) = bank.iter().position(|item| similarity(&item.question, question) >= 0.55) {
-        if bank[index].answer == answer {
+    if let Some((index, score)) = best_bank_match(bank, question) {
+        if score >= 0.82 {
+            if !should_replace_answer(&bank[index].answer, &answer) {
+                return;
+            }
+            bank[index].answer = answer;
+            bank[index].version = "learned".into();
+            write_bank(bank);
+            crate::logln!("已用揭晓答案更新题库");
             return;
         }
-        bank[index].answer = answer.to_string();
-        bank[index].version = "learned".into();
-        write_bank(bank);
-        crate::logln!("已用揭晓答案更新题库");
-        return;
     }
     let id = bank.iter().map(|item| item.id).max().unwrap_or(0) + 1;
     bank.push(QuizItem {
         id,
         version: "learned".into(),
         question: question.to_string(),
-        answer: answer.to_string(),
+        answer,
     });
     write_bank(bank);
     crate::logln!("已把揭晓答案写入题库");
+}
+
+fn best_bank_match(bank: &[QuizItem], question: &str) -> Option<(usize, f32)> {
+    bank.iter()
+        .enumerate()
+        .map(|(index, item)| (index, similarity(&item.question, question)))
+        .max_by(|left, right| left.1.partial_cmp(&right.1).unwrap_or(std::cmp::Ordering::Equal))
 }
 
 fn write_bank(bank: &[QuizItem]) {
@@ -896,17 +933,58 @@ fn read_screen(frame: &Bgr, tight: bool) -> Result<ScreenRead> {
     if question.chars().count() < 6 || filled < 3 || !looks_like_quiz(&question, &options) {
         bail!("没有识别到竞答题目区域");
     }
+    let options = options.into_iter().map(|option| clean_answer(&option)).collect();
     Ok(ScreenRead { question, options, clicks })
 }
 
 fn looks_like_quiz(question: &str, options: &[String]) -> bool {
+    if rest_or_lobby(question) {
+        return false;
+    }
     if question.contains("服务器") || question.contains("高分榜") {
         return false;
     }
     if options.iter().filter(|option| option.contains("服务器")).count() >= 2 {
         return false;
     }
-    readable_question(question)
+    if options.iter().any(|option| rest_or_lobby(option)) {
+        return false;
+    }
+    question_formed(question)
+}
+
+fn quiz_frame_ready(frame: &Bgr) -> bool {
+    let (view, _, _) = answer_view(frame);
+    let tight = view.width != frame.width || view.height != frame.height;
+    quiz_layout(&view, tight).is_some()
+}
+
+fn rest_or_lobby(text: &str) -> bool {
+    [
+        "好好休息",
+        "身体健康",
+        "深夜已至",
+        "报名人数",
+        "积分进度",
+        "参与联盟答",
+        "联盟积分奖励",
+        "个人积分进度",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+fn question_formed(text: &str) -> bool {
+    if !readable_question(text) || rest_or_lobby(text) {
+        return false;
+    }
+    if text.contains('？') || text.contains('?') || text.contains('：') || text.contains(':') {
+        return true;
+    }
+    text.chars()
+        .rev()
+        .find(|ch| !ch.is_whitespace())
+        .is_some_and(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
 }
 
 fn useful_bands(frame: &Bgr, tight: bool) -> Vec<Band> {
@@ -1012,14 +1090,93 @@ fn readable_question(text: &str) -> bool {
 
 fn usable_answer(text: &str) -> bool {
     let text = text.trim();
-    if text.is_empty() || matches!(text, "正确" | "KC" | "K0" | "KO" | "Kc" | "www") {
+    if text.is_empty() || matches!(text, "正确" | "KC" | "K0" | "KO" | "Kc" | "www" | "X" | "x") {
         return false;
     }
-    let latin = text.chars().filter(|ch| ch.is_ascii_alphabetic()).count();
-    let cjk = text.chars().filter(|ch| ('\u{4e00}'..='\u{9fff}').contains(ch)).count();
-    let digits = text.chars().filter(|ch| ch.is_ascii_digit()).count();
+    if rest_or_lobby(text) {
+        return false;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() == 1 && !chars[0].is_ascii_digit() {
+        return false;
+    }
+    let latin = chars.iter().filter(|ch| ch.is_ascii_alphabetic()).count();
+    let cjk = chars.iter().filter(|ch| ('\u{4e00}'..='\u{9fff}').contains(*ch)).count();
+    let digits = chars.iter().filter(|ch| ch.is_ascii_digit()).count();
     if latin >= 2 && cjk == 0 && digits == 0 {
         return false;
+    }
+    true
+}
+
+fn clean_answer(text: &str) -> String {
+    let mut text = strip_option_noise(text.trim().trim_end_matches("正确").trim());
+    if text.contains(' ') {
+        let parts: Vec<&str> = text.split_whitespace().collect();
+        if parts.len() >= 2 && parts.last().is_some_and(|tail| tail.chars().count() <= 2) {
+            text = parts[..parts.len() - 1].join("");
+        } else {
+            text = parts.join("");
+        }
+    }
+    strip_model_suffix(&strip_cjk_latin_junk(&text))
+}
+
+fn strip_cjk_latin_junk(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut end = chars.len();
+    while end > 0 && chars[end - 1].is_ascii_alphabetic() {
+        end -= 1;
+    }
+    if end > 0 && end < chars.len() && ('\u{4e00}'..='\u{9fff}').contains(&chars[end - 1]) {
+        let roman = chars[end..].iter().all(|ch| matches!(ch.to_ascii_uppercase(), 'I' | 'V' | 'X'));
+        if !roman {
+            return chars[..end].iter().collect();
+        }
+    }
+    text.to_string()
+}
+
+fn strip_model_suffix(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let Some(last_digit) = chars.iter().rposition(|ch| ch.is_ascii_digit()) else {
+        return text.to_string();
+    };
+    let suffix = &chars[last_digit + 1..];
+    if suffix.len() >= 2
+        && suffix.iter().all(|ch| ch.is_ascii_alphabetic())
+        && chars[..=last_digit].iter().any(|ch| ch.is_ascii_alphabetic())
+    {
+        chars[..=last_digit].iter().collect()
+    } else {
+        text.to_string()
+    }
+}
+
+fn junk_extension(old: &str, new: &str) -> bool {
+    let old = normalize(old);
+    let new = normalize(new);
+    if old.is_empty() || new.len() <= old.len() || !new.starts_with(&old) {
+        return false;
+    }
+    let extra = &new[old.len()..];
+    extra.chars().all(|ch| ch.is_ascii_alphabetic())
+        || extra.chars().count() <= 2 && extra.chars().all(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch) || ch.is_ascii_alphabetic())
+}
+
+fn should_replace_answer(old: &str, new: &str) -> bool {
+    if old == new || !usable_answer(new) || junk_extension(old, new) {
+        return false;
+    }
+    if usable_answer(old) {
+        let old_n = normalize(old);
+        let new_n = normalize(new);
+        if old_n.contains(&new_n) {
+            return false;
+        }
+        if similarity(old, new) >= 0.72 && new_n.chars().count() < old_n.chars().count() {
+            return false;
+        }
     }
     true
 }
@@ -1030,14 +1187,17 @@ fn option_quality(hit: &QuizHit) -> usize {
 
 fn keep_cache(cache: Option<&QuizHit>, hit: &QuizHit) -> bool {
     let Some(cache) = cache else {
-        return readable_question(&hit.ocr_question);
+        return question_formed(&hit.ocr_question);
     };
-    if !readable_question(&hit.ocr_question) {
+    if !question_formed(&hit.ocr_question) {
         return false;
     }
     let same = similarity(&cache.ocr_question, &hit.ocr_question) >= 0.45;
     if !same {
         return option_quality(hit) >= 3;
+    }
+    if hit.revealed && !cache.revealed {
+        return false;
     }
     if option_quality(hit) > option_quality(cache) {
         return true;
@@ -1854,5 +2014,126 @@ mod tests {
         assert_eq!(bank[0].answer, "1938年");
         remember_answer(&mut bank, "这是一道题库里没有的新题目内容", "新答案");
         assert!(bank.iter().any(|item| item.answer == "新答案"));
+    }
+
+    #[test]
+    fn learned_answer_does_not_overwrite_similar_other_question() {
+        let mut bank = vec![
+            QuizItem {
+                id: 166,
+                version: "all".into(),
+                question: "自由重坦相较于其他阵营重坦的特点是：".into(),
+                answer: "对建筑与工事造成的伤害更高".into(),
+            },
+            QuizItem {
+                id: 171,
+                version: "all".into(),
+                question: "以下军官中，哪位军官的雕像可以通过完成主线任务获取？".into(),
+                answer: "珀西".into(),
+            },
+            QuizItem {
+                id: 238,
+                version: "cn".into(),
+                question: "赤熊中坦相较于其他阵营中坦的特点是：".into(),
+                answer: "脱离战斗后自动恢复耐久".into(),
+            },
+        ];
+        remember_answer(&mut bank, "赤熊中坦相较于其他阵营中坦的特点是：", "脱离战斗后自动恢复耐久");
+        remember_answer(&mut bank, "以下军官中，哪位的雕像不能通过军官任务获得?", "提灯天使");
+        assert_eq!(bank[0].answer, "对建筑与工事造成的伤害更高");
+        assert_eq!(bank[1].answer, "珀西");
+        assert_eq!(bank[2].answer, "脱离战斗后自动恢复耐久");
+        assert!(bank.iter().any(|item| item.question.contains("不能通过军官任务") && item.answer == "提灯天使"));
+    }
+
+    #[test]
+    fn reveal_ocr_junk_is_rejected_or_cleaned() {
+        assert_eq!(clean_answer("大幅降低受到伤害  诊"), "大幅降低受到伤害");
+        assert_eq!(clean_answer("冬猎R"), "冬猎");
+        assert_eq!(clean_answer("Me262TTR"), "Me262");
+        assert_eq!(clean_answer("弹药可以用于陆军TR"), "弹药可以用于陆军");
+        assert_eq!(clean_answer("豹II"), "豹II");
+        assert!(!usable_answer("X"));
+        assert!(!usable_answer("i"));
+        assert!(usable_answer("20"));
+        assert!(usable_answer("9"));
+        assert!(!question_formed("止收建工亩比共但的性效田右."));
+        assert!(!question_formed("为了身体健康，应该好好休息了"));
+        assert!(!question_formed("当前报名人数：1"));
+        assert!(question_formed("步兵修建工事后能获得的特殊效果有："));
+        let mut bank = vec![QuizItem {
+            id: 26,
+            version: "all".into(),
+            question: "世界上第一款喷气式战斗机是：".into(),
+            answer: "Me262".into(),
+        }];
+        remember_answer(&mut bank, "世界上第一款喷气式战斗机是：", "Me262TTR");
+        remember_answer(&mut bank, "当总指挥部达到多少级时，空投间隔时间变为240秒？", "X");
+        remember_answer(&mut bank, "当前报名人数：1", "i");
+        assert_eq!(bank.len(), 1);
+        assert_eq!(bank[0].answer, "Me262");
+        let mut ammo = vec![QuizItem {
+            id: 189,
+            version: "all".into(),
+            question: "关于弹药，以下描述不准确的是？".into(),
+            answer: "弹药可以用于陆军兵卡的改造".into(),
+        }];
+        remember_answer(&mut ammo, "关于弹药，以下描述不准确的是？", "弹药可以用于陆军TR");
+        assert_eq!(ammo[0].answer, "弹药可以用于陆军兵卡的改造");
+        let mut ratio = vec![QuizItem {
+            id: 194,
+            version: "cn".into(),
+            question: "蓝鹰阵营榴弹炮对工事伤害倍率是多少？".into(),
+            answer: "3".into(),
+        }];
+        remember_answer(&mut ratio, "蓝鹰阵营榴弹炮对工事伤害倍率是多少?", "300%");
+        assert_eq!(ratio[0].answer, "300%");
+    }
+
+    #[test]
+    fn cache_keeps_prereveal_options() {
+        let previous = QuizHit {
+            id: 164,
+            version: "all".into(),
+            question: "步兵修建工事后能获得的特殊效果有：".into(),
+            answer: "大幅降低受到伤害".into(),
+            score: 1.0,
+            choice: Some("D".into()),
+            options: vec![
+                "大幅提升造成伤害".into(),
+                "大幅提高射击精度".into(),
+                "增加射程".into(),
+                "大幅降低受到伤害".into(),
+            ],
+            ocr_question: "步兵修建工事后能获得的特殊效果有：".into(),
+            revealed: false,
+            clicks: Vec::new(),
+        };
+        let revealed = QuizHit {
+            revealed: true,
+            options: vec![
+                "大幅提升造成伤害".into(),
+                "大幅提高射击精度".into(),
+                "增加射程".into(),
+                "大幅降低受到伤害  诊".into(),
+            ],
+            ..previous.clone()
+        };
+        assert!(!keep_cache(Some(&previous), &revealed));
+        assert_eq!(reveal_hit(Some(&previous), "D").unwrap().answer, "大幅降低受到伤害");
+    }
+
+    #[test]
+    fn live_lobby_and_rest_screens_are_ignored() {
+        let rest = project_root().join("dist/warpath_helper/quiz_misses/miss_20261226_001501_445.png");
+        let signup = project_root().join("dist/warpath_helper/quiz_misses/learned_20261226_002409_598.png");
+        if rest.exists() {
+            let frame = load_bgr(&rest).unwrap();
+            assert!(recognize(&frame, &[]).is_err());
+        }
+        if signup.exists() {
+            let frame = load_bgr(&signup).unwrap();
+            assert!(recognize(&frame, &[]).is_err());
+        }
     }
 }

@@ -26,6 +26,8 @@ if (-not $Iscc) {
 
 $Version = $env:APP_VERSION
 if (-not $Version) { $Version = "1.0.0" }
+$Version = ($Version -replace '[^0-9A-Za-z._-]', '')
+if (-not $Version) { $Version = "1.0.0" }
 
 $Model = Join-Path $Root "models\PP-OCRv6_rec_small.onnx"
 $Dict = Join-Path $Root "assets\ppocrv6_dict.txt"
@@ -133,10 +135,15 @@ Write-Host "Packaged to $Dist"
 Get-ChildItem $Dist | Select-Object Name, Length, Mode
 
 if ($Iscc) {
-    Write-Host "Building installer..."
+    Write-Host "Building installer with $Iscc ..."
     $Iss = Join-Path $Root "installer\warpath_helper.iss"
-    & $Iscc "/DMyAppVersion=`"$Version`"" $Iss
+    & $Iscc "/DMyAppVersion=$Version" $Iss
     if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+    $built = Join-Path $DistRoot "warpath_helper-Setup.exe"
+    $setup = Join-Path $DistRoot "warpath_helper-Setup-$Version.exe"
+    if (-not (Test-Path $built)) { throw "installer output missing: $built" }
+    if (Test-Path $setup) { Remove-Item $setup -Force }
+    Move-Item $built $setup -Force
     Get-ChildItem $DistRoot -Filter "*.exe" | Select-Object Name, Length, FullName
 } else {
     Write-Host "Inno Setup 6 not found, skipped installer"
