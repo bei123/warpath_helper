@@ -1,4 +1,4 @@
-#define MyAppName "战火勋章助手"
+﻿#define MyAppName "战火勋章助手"
 #ifndef MyAppVersion
   #define MyAppVersion "1.0.0"
 #endif
