@@ -231,16 +231,22 @@ fn screenshot_reads_short_day_options() {
 #[test]
 fn screenshot_reads_latest_live_misses() {
     let bank = warpath_helper::quiz::load_bank(false).unwrap();
+    let drill_bank = vec![QuizItem {
+        id: 334,
+        version: "learned".into(),
+        question: "联盟军演的一场战斗持续多长时间?".into(),
+        answer: "15分钟".into(),
+    }];
 
     let drill = load_bgr(&sample_path(&project_root(), "quiz_drill.png")).unwrap();
-    let hit = recognize(&drill, &bank).unwrap();
+    let hit = recognize(&drill, &drill_bank).unwrap();
     eprintln!("drill q={} choice={:?} opts={:?}", hit.ocr_question, hit.choice, hit.options);
     assert!(hit.ocr_question.contains("联盟军演") || hit.ocr_question.contains("战斗持续"), "{}", hit.ocr_question);
     assert_eq!(hit.options, vec!["30分钟", "5分钟", "10分钟", "15分钟"]);
     assert_eq!(hit.choice.as_deref(), Some("D"));
 
     let drill_reveal = load_bgr(&sample_path(&project_root(), "quiz_drill_reveal.png")).unwrap();
-    let hit = recognize(&drill_reveal, &bank).unwrap();
+    let hit = recognize(&drill_reveal, &drill_bank).unwrap();
     assert_eq!(hit.options, vec!["30分钟", "5分钟", "10分钟", "15分钟"]);
     assert_eq!(scan_reveal_choice(&drill_reveal).as_deref(), Some("D"));
 

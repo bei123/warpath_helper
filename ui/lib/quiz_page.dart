@@ -191,6 +191,9 @@ class _QuizPageState extends State<QuizPage> {
       if (text.isEmpty || text.startsWith('题库 ') || text.startsWith('已更新题库') || text.startsWith('开始识别')) {
         return;
       }
+      if (text.startsWith('note: run with') || text.startsWith('stack backtrace:')) {
+        return;
+      }
       if (!mounted) return;
       setState(() => _status = text);
       return;

@@ -278,7 +278,7 @@ fn channel_stddev(im: &Bgr) -> f32 {
     max_std
 }
 
-fn grab_screen(x: i32, y: i32, w: i32, h: i32) -> Result<Bgr> {
+pub fn grab_screen(x: i32, y: i32, w: i32, h: i32) -> Result<Bgr> {
     if w <= 0 || h <= 0 {
         bail!("empty capture");
     }

@@ -10,6 +10,7 @@ use warpath_helper::background::{BackgroundWindow, locate_game};
 use warpath_helper::bot::{Bot, ReserveBudget};
 use warpath_helper::control::{attach_parent_console, claim_instance, flush_stdio, release_mouse, reset_stop, watch_ui_stdin};
 use warpath_helper::data::{DataArgs, run_data};
+use warpath_helper::cake::{self, CakeArgs};
 use warpath_helper::quiz::{self, QuizArgs};
 use warpath_helper::frame::load_bgr;
 use warpath_helper::host::{
@@ -87,6 +88,18 @@ struct Args {
     quiz_search: Option<String>,
     #[arg(long, help = "重新下载联盟竞答题库")]
     quiz_update: bool,
+    #[arg(long, help = "识别蛋糕区域")]
+    cake: bool,
+    #[arg(long, help = "持续识别蛋糕，直到停止")]
+    cake_loop: bool,
+    #[arg(long, help = "识别到蛋糕后点击")]
+    cake_click: bool,
+    #[arg(long, help = "框选蛋糕检测区域")]
+    cake_select: bool,
+    #[arg(long, help = "截取蛋糕模板 1/2/3")]
+    cake_template: Option<u8>,
+    #[arg(long, help = "从图片识别蛋糕")]
+    cake_image: Option<PathBuf>,
 }
 
 fn main() {
@@ -115,6 +128,15 @@ fn run() -> Result<()> {
             image: args.quiz_image,
             search: args.quiz_search,
             update: args.quiz_update,
+        });
+    }
+    if args.cake || args.cake_loop || args.cake_click || args.cake_select || args.cake_template.is_some() || args.cake_image.is_some() {
+        return cake::run(CakeArgs {
+            watch: args.cake_loop || args.cake_click,
+            click: args.cake_click,
+            select: args.cake_select,
+            template: args.cake_template,
+            image: args.cake_image,
         });
     }
     if args.data {

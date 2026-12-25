@@ -17,6 +17,7 @@ void main() {
     expect(find.text('往死里刷！！'), findsOneWidget);
     expect(find.text('数据分析'), findsOneWidget);
     expect(find.text('联盟竞答'), findsOneWidget);
+    expect(find.text('蛋糕冲分'), findsOneWidget);
 
     await tester.tap(find.text('数据分析'));
     await tester.pumpAndSettle();
@@ -50,5 +51,12 @@ void main() {
     expect(find.text('开始抢答'), findsOneWidget);
     expect(find.text('自动点击答案'), findsOneWidget);
     expect(find.textContaining('倒计时结束后记下揭晓答案'), findsOneWidget);
+
+    await tester.tap(find.text('蛋糕冲分'));
+    await tester.pump();
+    expect(find.text('框选游戏区域'), findsOneWidget);
+    expect(find.text('开始检测'), findsOneWidget);
+    expect(find.text('开始点击'), findsOneWidget);
+    expect(find.text('截取高价值'), findsOneWidget);
   });
 }

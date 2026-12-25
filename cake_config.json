@@ -1,0 +1,16 @@
+{
+  "interval_ms": 8,
+  "lead": 1.1526932084309134,
+  "hold_ms": 4,
+  "match_threshold": 0.62,
+  "click_method": "SendInput",
+  "largest_only": false,
+  "show_preview": true,
+  "use_gpu": true,
+  "region": {
+    "left": 686,
+    "top": 232,
+    "width": 1801,
+    "height": 1025
+  }
+}

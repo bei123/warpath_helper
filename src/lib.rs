@@ -1,5 +1,9 @@
 pub mod background;
 pub mod bot;
+pub mod cake;
+mod cake_capture;
+mod cake_detect;
+mod cake_overlay;
 pub mod control;
 pub mod data;
 pub mod frame;

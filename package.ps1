@@ -52,7 +52,7 @@ if (Test-Path $Preserve) {
     Remove-Item $Preserve -Recurse -Force
 }
 New-Item -ItemType Directory -Path $Preserve | Out-Null
-foreach ($name in @("quiz_bank.json", "quiz_misses", "learned")) {
+foreach ($name in @("quiz_bank.json", "quiz_misses", "learned", "cake_templates", "cake_config.json")) {
     $src = Join-Path $Dist $name
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $Preserve $name) -Recurse -Force
@@ -84,6 +84,12 @@ New-Item -ItemType Directory -Path (Join-Path $Dist "models") | Out-Null
 Copy-Item (Join-Path $Root "models\PP-OCRv6_rec_small.onnx") (Join-Path $Dist "models") -Force
 New-Item -ItemType Directory -Path (Join-Path $Dist "assets") | Out-Null
 Copy-Item (Join-Path $Root "assets\ppocrv6_dict.txt") (Join-Path $Dist "assets") -Force
+if (Test-Path (Join-Path $Root "cake_templates")) {
+    Copy-Item (Join-Path $Root "cake_templates") (Join-Path $Dist "cake_templates") -Recurse -Force
+}
+if (Test-Path (Join-Path $Root "cake_config.json")) {
+    Copy-Item (Join-Path $Root "cake_config.json") (Join-Path $Dist "cake_config.json") -Force
+}
 if (Test-Path (Join-Path $Root "learned")) {
     Copy-Item (Join-Path $Root "learned") (Join-Path $Dist "learned") -Recurse -Force
 }
@@ -100,7 +106,7 @@ foreach ($dll in $RuntimeDlls) {
     Copy-Item $src (Join-Path $Dist $dll) -Force
 }
 
-foreach ($name in @("quiz_bank.json", "quiz_misses", "learned")) {
+foreach ($name in @("quiz_bank.json", "quiz_misses", "learned", "cake_templates", "cake_config.json")) {
     $src = Join-Path $Preserve $name
     $dest = Join-Path $Dist $name
     if (Test-Path $src) {
@@ -115,6 +121,12 @@ if (Test-Path $Preserve) {
 }
 if (-not (Test-Path (Join-Path $Dist "quiz_bank.json")) -and (Test-Path (Join-Path $Root "quiz_bank.json"))) {
     Copy-Item (Join-Path $Root "quiz_bank.json") (Join-Path $Dist "quiz_bank.json") -Force
+}
+if (-not (Test-Path (Join-Path $Dist "cake_templates")) -and (Test-Path (Join-Path $Root "cake_templates"))) {
+    Copy-Item (Join-Path $Root "cake_templates") (Join-Path $Dist "cake_templates") -Recurse -Force
+}
+if (-not (Test-Path (Join-Path $Dist "cake_config.json")) -and (Test-Path (Join-Path $Root "cake_config.json"))) {
+    Copy-Item (Join-Path $Root "cake_config.json") (Join-Path $Dist "cake_config.json") -Force
 }
 
 Write-Host "Packaged to $Dist"

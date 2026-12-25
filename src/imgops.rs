@@ -1,5 +1,6 @@
 use crate::frame::Gray;
 use rustfft::{FftPlanner, num_complex::Complex};
+use std::cell::RefCell;
 
 pub fn resize_linear(src: &Gray, width: usize, height: usize) -> Gray {
     if width == src.width && height == src.height {
@@ -66,6 +67,18 @@ impl MatchMap {
     }
 }
 
+fn template_stamp(templ: &Gray) -> u64 {
+    let mut stamp = (templ.width as u64) << 32 | templ.height as u64;
+    if templ.data.is_empty() {
+        return stamp;
+    }
+    stamp ^= templ.data[0] as u64;
+    stamp ^= (templ.data[templ.data.len() / 2] as u64) << 8;
+    stamp ^= (templ.data[templ.data.len() - 1] as u64) << 16;
+    stamp ^= (templ.data.iter().map(|v| *v as u64).sum::<u64>()) << 24;
+    stamp
+}
+
 fn next_fast(n: usize) -> usize {
     let mut p = 1usize;
     while p < n {
@@ -74,22 +87,36 @@ fn next_fast(n: usize) -> usize {
     p
 }
 
-fn fft2(planner: &mut FftPlanner<f32>, data: &mut [Complex<f32>], w: usize, h: usize, inverse: bool) {
+fn transpose_copy(src: &[Complex<f32>], w: usize, h: usize, dst: &mut [Complex<f32>]) {
+    const BLOCK: usize = 16;
+    let mut y0 = 0;
+    while y0 < h {
+        let y1 = (y0 + BLOCK).min(h);
+        let mut x0 = 0;
+        while x0 < w {
+            let x1 = (x0 + BLOCK).min(w);
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    dst[x * h + y] = src[y * w + x];
+                }
+            }
+            x0 += BLOCK;
+        }
+        y0 += BLOCK;
+    }
+}
+
+fn fft2(planner: &mut FftPlanner<f32>, data: &mut [Complex<f32>], w: usize, h: usize, inverse: bool, scratch: &mut [Complex<f32>]) {
     let fft_row = if inverse { planner.plan_fft_inverse(w) } else { planner.plan_fft_forward(w) };
     for y in 0..h {
         fft_row.process(&mut data[y * w..(y + 1) * w]);
     }
+    transpose_copy(data, w, h, scratch);
     let fft_col = if inverse { planner.plan_fft_inverse(h) } else { planner.plan_fft_forward(h) };
-    let mut col = vec![Complex::new(0.0, 0.0); h];
     for x in 0..w {
-        for y in 0..h {
-            col[y] = data[y * w + x];
-        }
-        fft_col.process(&mut col);
-        for y in 0..h {
-            data[y * w + x] = col[y];
-        }
+        fft_col.process(&mut scratch[x * h..(x + 1) * h]);
     }
+    transpose_copy(scratch, h, w, data);
     if inverse {
         let n = (w * h) as f32;
         for v in data.iter_mut() {
@@ -98,78 +125,175 @@ fn fft2(planner: &mut FftPlanner<f32>, data: &mut [Complex<f32>], w: usize, h: u
     }
 }
 
+pub struct NccMatcher {
+    planner: FftPlanner<f32>,
+    img_fft: Vec<Complex<f32>>,
+    tpl_fft: Vec<Complex<f32>>,
+    work: Vec<Complex<f32>>,
+    scratch: Vec<Complex<f32>>,
+    integ: Vec<f64>,
+    integ2: Vec<f64>,
+    fw: usize,
+    fh: usize,
+    image_w: usize,
+    image_h: usize,
+    prepared: bool,
+    tpl_fw: usize,
+    tpl_fh: usize,
+    tpl_w: usize,
+    tpl_h: usize,
+    tpl_stamp: u64,
+    tpl_ready: bool,
+}
+
+impl NccMatcher {
+    pub fn new() -> Self {
+        Self {
+            planner: FftPlanner::new(),
+            img_fft: Vec::new(),
+            tpl_fft: Vec::new(),
+            work: Vec::new(),
+            scratch: Vec::new(),
+            integ: Vec::new(),
+            integ2: Vec::new(),
+            fw: 0,
+            fh: 0,
+            image_w: 0,
+            image_h: 0,
+            prepared: false,
+            tpl_fw: 0,
+            tpl_fh: 0,
+            tpl_w: 0,
+            tpl_h: 0,
+            tpl_stamp: 0,
+            tpl_ready: false,
+        }
+    }
+
+    pub fn prepare(&mut self, image: &Gray, max_tw: usize, max_th: usize) {
+        let fw = next_fast(image.width + max_tw.max(1) - 1);
+        let fh = next_fast(image.height + max_th.max(1) - 1);
+        let fft_len = fw * fh;
+        if self.img_fft.len() != fft_len {
+            self.img_fft.resize(fft_len, Complex::new(0.0, 0.0));
+            self.tpl_fft.resize(fft_len, Complex::new(0.0, 0.0));
+            self.work.resize(fft_len, Complex::new(0.0, 0.0));
+        }
+        self.img_fft.fill(Complex::new(0.0, 0.0));
+        self.tpl_fft.fill(Complex::new(0.0, 0.0));
+        self.work.fill(Complex::new(0.0, 0.0));
+        if self.scratch.len() < fft_len {
+            self.scratch.resize(fft_len, Complex::new(0.0, 0.0));
+        }
+        for y in 0..image.height {
+            for x in 0..image.width {
+                self.img_fft[y * fw + x].re = image.pixel(x, y) as f32;
+            }
+        }
+        fft2(&mut self.planner, &mut self.img_fft, fw, fh, false, &mut self.scratch);
+        self.tpl_ready = false;
+        let stride = image.width + 1;
+        let integ_len = stride * (image.height + 1);
+        self.integ.resize(integ_len, 0.0);
+        self.integ2.resize(integ_len, 0.0);
+        self.integ.fill(0.0);
+        self.integ2.fill(0.0);
+        for y in 1..=image.height {
+            let mut row = 0.0f64;
+            let mut row2 = 0.0f64;
+            for x in 1..=image.width {
+                let v = image.pixel(x - 1, y - 1) as f64;
+                row += v;
+                row2 += v * v;
+                self.integ[y * stride + x] = self.integ[(y - 1) * stride + x] + row;
+                self.integ2[y * stride + x] = self.integ2[(y - 1) * stride + x] + row2;
+            }
+        }
+        self.fw = fw;
+        self.fh = fh;
+        self.image_w = image.width;
+        self.image_h = image.height;
+        self.prepared = true;
+    }
+
+    pub fn match_prepared(&mut self, templ: &Gray) -> Option<MatchMap> {
+        if !self.prepared || self.image_w < templ.width || self.image_h < templ.height || templ.width == 0 || templ.height == 0 {
+            return None;
+        }
+        let tw = templ.width;
+        let th = templ.height;
+        let n = (tw * th) as f32;
+        let mut t_sum = 0.0f32;
+        let mut t_sum2 = 0.0f32;
+        for v in &templ.data {
+            let f = *v as f32;
+            t_sum += f;
+            t_sum2 += f * f;
+        }
+        let t_mean = t_sum / n;
+        let t_var = (t_sum2 - t_sum * t_mean).max(0.0);
+        let out_w = self.image_w - tw + 1;
+        let out_h = self.image_h - th + 1;
+        let stamp = template_stamp(templ);
+        if !(self.tpl_ready && self.tpl_fw == self.fw && self.tpl_fh == self.fh && self.tpl_w == tw && self.tpl_h == th && self.tpl_stamp == stamp) {
+            self.tpl_fft.fill(Complex::new(0.0, 0.0));
+            for y in 0..th {
+                for x in 0..tw {
+                    self.tpl_fft[y * self.fw + x].re = templ.pixel(x, y) as f32 - t_mean;
+                }
+            }
+            fft2(&mut self.planner, &mut self.tpl_fft, self.fw, self.fh, false, &mut self.scratch);
+            self.tpl_fw = self.fw;
+            self.tpl_fh = self.fh;
+            self.tpl_w = tw;
+            self.tpl_h = th;
+            self.tpl_stamp = stamp;
+            self.tpl_ready = true;
+        }
+        self.work.copy_from_slice(&self.img_fft);
+        for i in 0..self.work.len() {
+            self.work[i] *= self.tpl_fft[i].conj();
+        }
+        fft2(&mut self.planner, &mut self.work, self.fw, self.fh, true, &mut self.scratch);
+        let stride = self.image_w + 1;
+        let mut scores = vec![0.0f32; out_w * out_h];
+        for y in 0..out_h {
+            for x in 0..out_w {
+                let sum = self.integ[(y + th) * stride + (x + tw)] - self.integ[y * stride + (x + tw)]
+                    - self.integ[(y + th) * stride + x]
+                    + self.integ[y * stride + x];
+                let sum2 = self.integ2[(y + th) * stride + (x + tw)] - self.integ2[y * stride + (x + tw)]
+                    - self.integ2[(y + th) * stride + x]
+                    + self.integ2[y * stride + x];
+                let i_var = (sum2 - sum * sum / n as f64).max(0.0) as f32;
+                let corr = self.work[y * self.fw + x].re;
+                let denom = (i_var * t_var).sqrt();
+                let raw = if denom <= 1e-6 { 0.0 } else { corr / denom };
+                scores[y * out_w + x] = if raw.is_finite() { raw.clamp(-1.0, 1.0) } else { 0.0 };
+            }
+        }
+        Some(MatchMap { width: out_w, height: out_h, scores })
+    }
+
+    pub fn match_once(&mut self, image: &Gray, templ: &Gray) -> Option<MatchMap> {
+        if image.width < templ.width || image.height < templ.height || templ.width == 0 || templ.height == 0 {
+            return None;
+        }
+        self.prepare(image, templ.width, templ.height);
+        self.match_prepared(templ)
+    }
+}
+
+thread_local! {
+    static MATCHER: RefCell<NccMatcher> = RefCell::new(NccMatcher::new());
+}
+
 pub fn match_ccoeff_normed(image: &Gray, templ: &Gray) -> Option<MatchMap> {
-    if image.width < templ.width || image.height < templ.height || templ.width == 0 || templ.height == 0 {
-        return None;
-    }
-    let tw = templ.width;
-    let th = templ.height;
-    let n = (tw * th) as f32;
-    let mut t_sum = 0.0f32;
-    let mut t_sum2 = 0.0f32;
-    for v in &templ.data {
-        let f = *v as f32;
-        t_sum += f;
-        t_sum2 += f * f;
-    }
-    let t_mean = t_sum / n;
-    let t_var = (t_sum2 - t_sum * t_mean).max(0.0);
-    let out_w = image.width - tw + 1;
-    let out_h = image.height - th + 1;
+    MATCHER.with(|matcher| matcher.borrow_mut().match_once(image, templ))
+}
 
-    let fw = next_fast(image.width + tw - 1);
-    let fh = next_fast(image.height + th - 1);
-    let mut img_fft = vec![Complex::new(0.0, 0.0); fw * fh];
-    let mut tpl_fft = vec![Complex::new(0.0, 0.0); fw * fh];
-    for y in 0..image.height {
-        for x in 0..image.width {
-            img_fft[y * fw + x].re = image.pixel(x, y) as f32;
-        }
-    }
-    for y in 0..th {
-        for x in 0..tw {
-            tpl_fft[y * fw + x].re = templ.pixel(x, y) as f32 - t_mean;
-        }
-    }
-    let mut planner = FftPlanner::<f32>::new();
-    fft2(&mut planner, &mut img_fft, fw, fh, false);
-    fft2(&mut planner, &mut tpl_fft, fw, fh, false);
-    for i in 0..img_fft.len() {
-        img_fft[i] *= tpl_fft[i].conj();
-    }
-    fft2(&mut planner, &mut img_fft, fw, fh, true);
-
-    let mut integ = vec![0.0f64; (image.width + 1) * (image.height + 1)];
-    let mut integ2 = vec![0.0f64; (image.width + 1) * (image.height + 1)];
-    let stride = image.width + 1;
-    for y in 1..=image.height {
-        let mut row = 0.0f64;
-        let mut row2 = 0.0f64;
-        for x in 1..=image.width {
-            let v = image.pixel(x - 1, y - 1) as f64;
-            row += v;
-            row2 += v * v;
-            integ[y * stride + x] = integ[(y - 1) * stride + x] + row;
-            integ2[y * stride + x] = integ2[(y - 1) * stride + x] + row2;
-        }
-    }
-    let rect = |table: &[f64], x: usize, y: usize| {
-        table[(y + th) * stride + (x + tw)] - table[y * stride + (x + tw)] - table[(y + th) * stride + x]
-            + table[y * stride + x]
-    };
-
-    let mut scores = vec![0.0f32; out_w * out_h];
-    for y in 0..out_h {
-        for x in 0..out_w {
-            let sum = rect(&integ, x, y);
-            let sum2 = rect(&integ2, x, y);
-            let i_var = (sum2 - sum * sum / n as f64).max(0.0) as f32;
-            let corr = img_fft[y * fw + x].re;
-            let denom = (i_var * t_var).sqrt();
-            scores[y * out_w + x] = if denom <= 1e-6 { 0.0 } else { (corr / denom).clamp(-1.0, 1.0) };
-        }
-    }
-    Some(MatchMap { width: out_w, height: out_h, scores })
+pub fn with_matcher<R>(f: impl FnOnce(&mut NccMatcher) -> R) -> R {
+    MATCHER.with(|matcher| f(&mut matcher.borrow_mut()))
 }
 
 pub fn match_best(image: &Gray, templ: &Gray) -> Option<(f32, usize, usize)> {
@@ -202,7 +326,7 @@ pub fn local_peaks(map: &MatchMap, threshold: f32, radius: usize) -> Vec<(f32, u
             }
         }
     }
-    peaks.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap());
+    peaks.sort_by(|a, b| b.0.total_cmp(&a.0));
     peaks
 }
 
@@ -211,4 +335,33 @@ pub fn patch_score(a: &Gray, b: &Gray) -> f32 {
         return 0.0;
     }
     match_best(a, b).map(|v| v.0).unwrap_or(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::Gray;
+
+    fn gray(width: usize, height: usize, fill: impl Fn(usize, usize) -> u8) -> Gray {
+        let mut data = vec![0u8; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                data[y * width + x] = fill(x, y);
+            }
+        }
+        Gray { width, height, data }
+    }
+
+    #[test]
+    fn ncc_reuse_survives_size_change() {
+        let large = gray(180, 120, |x, y| ((x * 13 + y * 7) % 251) as u8);
+        let small = gray(70, 60, |x, y| ((x * 9 + y * 11) % 241) as u8);
+        let templ = gray(24, 20, |x, y| ((x * 5 + y * 3) % 239) as u8);
+        let first = match_ccoeff_normed(&small, &templ).unwrap().max().0;
+        let _ = match_ccoeff_normed(&large, &templ).unwrap();
+        let second = match_ccoeff_normed(&small, &templ).unwrap().max().0;
+        assert!(first.is_finite() && second.is_finite());
+        assert!((first - second).abs() < 1e-4, "first={first} second={second}");
+        assert!(second < 0.99, "reused matcher inflated score to {second}");
+    }
 }

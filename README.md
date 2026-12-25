@@ -1,6 +1,6 @@
 # 战火勋章助手
 
-Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻，并导出公会 / 赛季战场数据。
+Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、联盟竞答、蛋糕冲分，并导出公会 / 赛季战场数据。
 
 界面是 Flutter，后端是 Rust。发行包里对应两个程序：
 
@@ -44,6 +44,22 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻，
 
 题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。识别时请让竞答界面留在游戏窗口里。点击时助手会切到游戏窗口。
 
+### 蛋糕冲分
+
+识别蛋糕小游戏里下落的三种蛋糕，并优先点击高价值目标。
+
+- 高价值：`6` 分
+- 中价值：`3` 分
+- 低价值：`1` 分
+
+先框选蛋糕出现的区域，再分别截取三种蛋糕模板。模板请只框一整颗蛋糕，尽量贴边，不要带太多背景，也不要超过 `280x280`。
+
+开始检测后可以先看识别数量和耗时；确认稳定后再点「开始点击」。检测时游戏区域上会画出识别方框，并跟着蛋糕下落移动。点击时仍显示全部蛋糕框。高价值金色、中价值紫色、低价值橙色。点击中可按 `F8` 暂停，`F9` 或界面停止结束。把鼠标移到左上角也会紧急停止。
+
+截屏优先走 DXGI，失败时回退到 GDI。默认识别阈值 `0.62`，点击间隔 `8ms`，按住 `4ms`。点击时会按下落速度提前瞄准，同一档蛋糕会连续点击。测试视频请重新框选播放窗口。
+
+区域保存在 `cake_config.json`，模板保存在 `cake_templates\1.png`、`2.png`、`3.png`。
+
 ## 直接使用
 
 安装包：
@@ -58,7 +74,7 @@ dist\战火勋章助手-Setup-1.0.0.exe
 dist\warpath_helper\warpath_helper_ui.exe
 ```
 
-请保持 `warpath_helper.exe`、`samples`、`models` 和界面在同一目录。
+请保持 `warpath_helper.exe`、`samples`、`models`、`cake_templates` 和界面在同一目录。
 
 ## 开发环境
 
@@ -159,6 +175,21 @@ git push origin v1.0.0
 
 # 用截图识别竞答
 .\target\release\warpath_helper.exe --quiz-image .\samples\quiz.png
+
+# 框选蛋糕区域
+.\target\release\warpath_helper.exe --cake-select
+
+# 截取高价值蛋糕模板
+.\target\release\warpath_helper.exe --cake-template 1
+
+# 识别蛋糕区域
+.\target\release\warpath_helper.exe --cake
+
+# 持续识别并点击蛋糕
+.\target\release\warpath_helper.exe --cake-loop --cake-click
+
+# 用截图识别蛋糕
+.\target\release\warpath_helper.exe --cake-image .\samples\cake.png
 ```
 
 日期格式是 `YYYYMMDD`。不传日期时，默认用昨天。
@@ -195,12 +226,14 @@ models\              OCR 模型（本地生成，不进仓库）
 learned\             运行中学习到的目标名称
 failures\            失败截图
 quiz_misses\         题库未命中的竞答截图
+cake_templates\      三种蛋糕模板
+cake_config.json     蛋糕区域和点击参数
 warpath_reports\     数据分析输出
 ```
 
 ## 说明
 
-- 同时只能开一个界面实例、一个海军后端、一个数据分析任务。
+- 同时只能开一个界面实例、一个海军后端、一个数据分析任务、一个竞答识别任务、一个蛋糕冲分任务。
 - 界面和后端都会以管理员身份启动，双击后需要通过 UAC 确认。
 - 后台模式依赖 Windows Graphics Capture；失败时会回退到 PrintWindow。
 - 数据分析接口默认校验证书。只有排查证书问题时才设置 `WARPATH_SSL_VERIFY=0`。
