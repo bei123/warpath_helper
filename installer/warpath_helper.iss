@@ -37,7 +37,7 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "..\dist\warpath_helper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "learned\*,quiz_misses\*"
-Source: "..\dist\warpath_helper\learned\*"; DestDir: "{app}\learned"; Flags: ignoreversion recursesubdirs createallsubdirs onlyifdoesntexist
+Source: "..\dist\warpath_helper\learned\*"; DestDir: "{app}\learned"; Flags: ignoreversion recursesubdirs createallsubdirs onlyifdoesntexist skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
