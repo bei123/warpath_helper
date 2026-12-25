@@ -36,7 +36,7 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加选项:"; Flags: checkedonce
 
 [Files]
-Source: "..\dist\warpath_helper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "learned\*"
+Source: "..\dist\warpath_helper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "learned\*,quiz_misses\*"
 Source: "..\dist\warpath_helper\learned\*"; DestDir: "{app}\learned"; Flags: ignoreversion recursesubdirs createallsubdirs onlyifdoesntexist
 
 [Icons]

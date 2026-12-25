@@ -1,5 +1,5 @@
 use crate::frame::Bgr;
-use crate::paths::{project_root, rec_model_path};
+use crate::paths::{project_root, rec_dict_path, rec_model_path};
 use anyhow::{Context, Result, bail};
 use ndarray::Array4;
 use ort::session::Session;
@@ -24,20 +24,24 @@ fn load_engine() -> Result<Engine> {
     let mut session = ort_err(ort_err(Session::builder(&env))?.with_intra_threads(2))?;
     let mut session = ort_err(session.commit_from_file(&model))
         .with_context(|| format!("load {}", model.display()))?;
-    let mut chars = vec![String::new()];
+    let mut dict_lines = Vec::new();
     if let Ok(meta) = session.metadata() {
         if let Some(text) = meta.custom("character") {
-            if !text.is_empty() {
-                chars.extend(text.lines().map(|s| s.to_string()));
-            }
+            dict_lines = text.lines().map(|s| s.to_string()).collect();
         }
     }
-    if chars.len() <= 1 {
-        let fallback = root.join("assets").join("ppocr_chars.txt");
+    if dict_lines.is_empty() {
+        let fallback = rec_dict_path(&root);
         let text = std::fs::read_to_string(&fallback)
             .with_context(|| format!("read {}", fallback.display()))?;
-        chars = text.lines().map(|s| s.to_string()).collect();
-    } else {
+        dict_lines = text.lines().map(|s| s.to_string()).collect();
+    }
+    if dict_lines.is_empty() {
+        bail!("OCR dictionary is empty");
+    }
+    let mut chars = vec![String::new()];
+    chars.extend(dict_lines);
+    if chars.last().map(String::as_str) != Some(" ") {
         chars.push(" ".into());
     }
     let _ = &mut session;
@@ -88,6 +92,11 @@ fn resize_rec(crop: &Bgr) -> (usize, Vec<f32>) {
         }
     }
     (width, chw)
+}
+
+pub fn warmup() -> Result<()> {
+    let _guard = engine()?;
+    Ok(())
 }
 
 pub fn predict(crop: &Bgr) -> Result<(String, Vec<f32>)> {

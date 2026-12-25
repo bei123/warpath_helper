@@ -17,6 +17,7 @@ unsafe extern "C" {
 static STOP: AtomicBool = AtomicBool::new(false);
 static INSTANCE: OnceLock<isize> = OnceLock::new();
 static DATA_INSTANCE: OnceLock<isize> = OnceLock::new();
+static QUIZ_INSTANCE: OnceLock<isize> = OnceLock::new();
 
 pub fn request_stop() {
     STOP.store(true, Ordering::SeqCst);
@@ -70,6 +71,10 @@ pub fn claim_instance() -> Result<()> {
 
 pub fn claim_data_instance() -> Result<()> {
     claim_named_instance("Local\\WarpathHelperData", &DATA_INSTANCE, "数据分析已在运行")
+}
+
+pub fn claim_quiz_instance() -> Result<()> {
+    claim_named_instance("Local\\WarpathHelperQuiz", &QUIZ_INSTANCE, "联盟竞答识别已在运行")
 }
 
 pub fn watch_ui_stdin() {

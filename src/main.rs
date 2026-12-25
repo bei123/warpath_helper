@@ -10,6 +10,7 @@ use warpath_helper::background::{BackgroundWindow, locate_game};
 use warpath_helper::bot::{Bot, ReserveBudget};
 use warpath_helper::control::{attach_parent_console, claim_instance, flush_stdio, release_mouse, reset_stop, watch_ui_stdin};
 use warpath_helper::data::{DataArgs, run_data};
+use warpath_helper::quiz::{self, QuizArgs};
 use warpath_helper::frame::load_bgr;
 use warpath_helper::host::{
     self, Host, activate_window, ensure_click_access, init_dpi, probe_access, set_host, wait_for_foreground, window_title,
@@ -74,6 +75,18 @@ struct Args {
     max_retries: u32,
     #[arg(long, default_value_t = 2)]
     retry_delay: u64,
+    #[arg(long, help = "识别当前联盟竞答画面")]
+    quiz: bool,
+    #[arg(long, help = "持续识别联盟竞答，直到停止")]
+    quiz_loop: bool,
+    #[arg(long, help = "识别到答案后点击对应选项")]
+    quiz_click: bool,
+    #[arg(long, help = "从图片识别联盟竞答")]
+    quiz_image: Option<PathBuf>,
+    #[arg(long, help = "在题库中搜索关键词")]
+    quiz_search: Option<String>,
+    #[arg(long, help = "重新下载联盟竞答题库")]
+    quiz_update: bool,
 }
 
 fn main() {
@@ -94,6 +107,16 @@ fn main() {
 
 fn run() -> Result<()> {
     let args = Args::parse();
+    if args.quiz || args.quiz_loop || args.quiz_image.is_some() || args.quiz_search.is_some() || args.quiz_update {
+        return quiz::run(QuizArgs {
+            once: args.quiz && !args.quiz_loop,
+            watch: args.quiz_loop,
+            click: args.quiz_click,
+            image: args.quiz_image,
+            search: args.quiz_search,
+            update: args.quiz_update,
+        });
+    }
     if args.data {
         let mode = args.data_mode.clone().unwrap_or_else(|| "single".into());
         return run_data(DataArgs {

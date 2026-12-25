@@ -6,7 +6,9 @@
 
 # Runtime / generated
 /warpath_reports/
+/quiz_bank.json
 /failures/
+/quiz_misses/
 /learned/
 
 # Local editor / OS

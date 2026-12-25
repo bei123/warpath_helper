@@ -21,7 +21,7 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻，
 - 实验性后台模式：窗口可被遮挡，但不能最小化
 - 运行中按住 `F10` 或点停止都会结束
 
-前台模式如果没能自动切到游戏，请在 5 秒内点一下游戏窗口。游戏若以管理员权限运行，助手也需要同样权限。
+前台模式如果没能自动切到游戏，请在 5 秒内点一下游戏窗口。助手双击后会请求管理员权限，启动时请在 UAC 提示里选允许。
 
 ### 数据分析
 
@@ -33,6 +33,16 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻，
 - 成员名单日期和战绩起止日期可以分开选
 
 当天数据可能尚未更新，这时把名单日期改成前一天。
+
+### 联盟竞答
+
+按公开题库匹配联盟竞答。可以搜题目或答案，也可以让助手看游戏画面，标出对应的 A/B/C/D。打开「自动点击答案」后，匹配成功会点击游戏里的对应选项。
+
+答题只有 20 秒，先点「开始抢答」让识别保持运行。题目一出现就会匹配并点击。
+
+如果识别到题目但题库里搜不到，会立刻把当前画面存到 `quiz_misses\`，并附上识别出的题目和选项。倒计时结束后正确答案只会闪一下，助手会立刻抓住绿色「正确」选项，把题目和答案写入本地题库，下次就能直接匹配。
+
+题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。识别时请让竞答界面留在游戏窗口里。点击时助手会切到游戏窗口。
 
 ## 直接使用
 
@@ -61,7 +71,7 @@ dist\warpath_helper\warpath_helper_ui.exe
 OCR 模型开发时放在：
 
 ```text
-models\ch_PP-OCRv3_rec_infer.onnx
+models\PP-OCRv6_rec_small.onnx
 ```
 
 发行包会把它复制到发行目录的 `models\`。模型不进仓库，可用下面的脚本下载并校验：
@@ -136,6 +146,19 @@ git push origin v1.0.0
 
 # 赛季列表
 .\target\release\warpath_helper.exe --data --data-mode seasons
+
+# 搜索竞答题库
+.\target\release\warpath_helper.exe --quiz-search 卢沟桥
+
+# 识别当前游戏画面里的竞答
+.\target\release\warpath_helper.exe --quiz
+
+# 识别后点击对应选项
+.\target\release\warpath_helper.exe --quiz --quiz-click
+.\target\release\warpath_helper.exe --quiz-loop --quiz-click
+
+# 用截图识别竞答
+.\target\release\warpath_helper.exe --quiz-image .\samples\quiz.png
 ```
 
 日期格式是 `YYYYMMDD`。不传日期时，默认用昨天。
@@ -171,11 +194,13 @@ package.ps1          编译并打包
 models\              OCR 模型（本地生成，不进仓库）
 learned\             运行中学习到的目标名称
 failures\            失败截图
+quiz_misses\         题库未命中的竞答截图
 warpath_reports\     数据分析输出
 ```
 
 ## 说明
 
 - 同时只能开一个界面实例、一个海军后端、一个数据分析任务。
+- 界面和后端都会以管理员身份启动，双击后需要通过 UAC 确认。
 - 后台模式依赖 Windows Graphics Capture；失败时会回退到 PrintWindow。
 - 数据分析接口默认校验证书。只有排查证书问题时才设置 `WARPATH_SSL_VERIFY=0`。

@@ -7,5 +7,6 @@ pub mod host;
 pub mod imgops;
 pub mod ocr;
 pub mod paths;
+pub mod quiz;
 pub mod reserve;
 pub mod vision;

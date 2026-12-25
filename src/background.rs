@@ -97,10 +97,7 @@ impl GraphicsCaptureApiHandler for CaptureHandler {
             }
         }
         let mut last = self.last.lock().unwrap();
-        let now = Instant::now();
-        if last.as_ref().map(|(t, _)| now.duration_since(*t) >= Duration::from_millis(45)).unwrap_or(true) {
-            *last = Some((now, Bgr { width, height, data }));
-        }
+        *last = Some((Instant::now(), Bgr { width, height, data }));
         Ok(())
     }
 
@@ -268,6 +265,16 @@ impl BackgroundWindow {
         }
     }
 
+    pub fn latest(&self) -> Result<Bgr> {
+        self.validate()?;
+        if self.control.is_some() {
+            if let Some((_, frame)) = self.last.lock().unwrap().clone() {
+                return self.checked(self.crop(&frame)?);
+            }
+        }
+        self.frame()
+    }
+
     pub fn frame(&self) -> Result<Bgr> {
         self.validate()?;
         let image = if self.control.is_none() {
@@ -288,6 +295,10 @@ impl BackgroundWindow {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
+        self.checked(image)
+    }
+
+    fn checked(&self, image: Bgr) -> Result<Bgr> {
         let mut sample = Vec::new();
         for y in (0..image.height).step_by(16) {
             for x in (0..image.width).step_by(16) {

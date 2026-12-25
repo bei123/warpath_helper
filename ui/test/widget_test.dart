@@ -16,6 +16,7 @@ void main() {
     expect(find.text('复制全部'), findsOneWidget);
     expect(find.text('往死里刷！！'), findsOneWidget);
     expect(find.text('数据分析'), findsOneWidget);
+    expect(find.text('联盟竞答'), findsOneWidget);
 
     await tester.tap(find.text('数据分析'));
     await tester.pumpAndSettle();
@@ -41,5 +42,13 @@ void main() {
     await tester.tap(find.text('全服联盟'));
     await tester.pumpAndSettle();
     expect(find.text('获取全服联盟数据'), findsOneWidget);
+
+    await tester.tap(find.text('联盟竞答'));
+    await tester.pump();
+    expect(find.text('题库'), findsOneWidget);
+    expect(find.text('识别一次'), findsOneWidget);
+    expect(find.text('开始抢答'), findsOneWidget);
+    expect(find.text('自动点击答案'), findsOneWidget);
+    expect(find.textContaining('倒计时结束后记下揭晓答案'), findsOneWidget);
   });
 }

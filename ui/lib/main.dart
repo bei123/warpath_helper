@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'backend.dart';
 import 'data_page.dart';
+import 'quiz_page.dart';
 
 const _bg = Color(0xFF101214);
 const _panel = Color(0xFF181C20);
@@ -135,6 +136,8 @@ class _HomeShellState extends State<HomeShell> {
                   _TabButton(label: '往死里刷！！', selected: _tab == 0, onTap: () => setState(() => _tab = 0)),
                   const SizedBox(width: 8),
                   _TabButton(label: '数据分析', selected: _tab == 1, onTap: () => setState(() => _tab = 1)),
+                  const SizedBox(width: 8),
+                  _TabButton(label: '联盟竞答', selected: _tab == 2, onTap: () => setState(() => _tab = 2)),
                 ],
               ),
               const SizedBox(height: 14),
@@ -153,6 +156,13 @@ class _HomeShellState extends State<HomeShell> {
                       child: TickerMode(
                         enabled: _tab == 1,
                         child: DataPage(launch: _launch),
+                      ),
+                    ),
+                    Offstage(
+                      offstage: _tab != 2,
+                      child: TickerMode(
+                        enabled: _tab == 2,
+                        child: QuizPage(launch: _launch),
                       ),
                     ),
                   ],

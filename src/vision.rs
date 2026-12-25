@@ -429,7 +429,7 @@ impl Vision {
             }
             let mut names = Vec::new();
             for dx in [48, 68] {
-                names.push(predict(&color.crop_i(x + dx, y - 16, x + 329, y + 14))?.0.trim().to_string());
+                names.push(fold_nick(predict(&color.crop_i(x + dx, y - 16, x + 329, y + 14))?.0.trim()));
             }
             let raw = predict(&color.crop_i(x + 18, y - 39, x + 141, y - 18))?.0;
             let normalized: String = raw.nfkc().collect();
@@ -437,7 +437,8 @@ impl Vision {
             stats.notes.insert("nicknames".into(), format!("{names:?}"));
             stats.notes.insert("location".into(), raw);
             let Some(caps) = re.captures(&normalized) else { return Ok(()) };
-            if names != [target.to_string(), target.to_string()] {
+            let folded_target = fold_nick(target);
+            if !names.iter().all(|name| Self::map_candidate(name, &folded_target)) {
                 return Ok(());
             }
             let coords = format!("{},{}", &caps[1], &caps[2]);
@@ -470,13 +471,14 @@ impl Vision {
                     y - (24.0 * scale).round() as i32,
                 );
                 let text = predict(&crop)?.0;
-                let name = text.rsplit(|c| c == ']' || c == '】' || c == '］').next().unwrap_or("").trim().to_string();
+                let name = fold_nick(text.rsplit(|c| c == ']' || c == '】' || c == '］').next().unwrap_or("").trim());
                 readings.push(name.clone());
-                if name == target {
+                if name == fold_nick(target) {
                     break;
                 }
             }
-            if readings.iter().any(|t| t == target) || readings.iter().filter(|t| Self::map_candidate(t, target)).count() >= 2 {
+            let folded_target = fold_nick(target);
+            if readings.iter().any(|t| t == &folded_target) || readings.iter().filter(|t| Self::map_candidate(t, &folded_target)).count() >= 2 {
                 hits.push((x, y, scale));
             }
         }
@@ -650,4 +652,13 @@ fn ring_near_center(circle: &Gray) -> bool {
 
 pub fn full(state: &State) -> bool {
     (0..2).all(|i| state.has(&format!("full{i}")) && !state.has(&format!("train{i}")))
+}
+
+fn fold_nick(text: &str) -> String {
+    text.chars()
+        .map(|ch| match ch {
+            '、' | '·' | '•' => '丶',
+            other => other,
+        })
+        .collect()
 }

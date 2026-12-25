@@ -122,6 +122,14 @@ impl Host {
         grab_screen(bounds[0], bounds[1], bounds[2], bounds[3])
     }
 
+    pub fn capture_latest(&self) -> Result<Bgr> {
+        if let Some(bg) = &self.background {
+            self.check()?;
+            return bg.latest();
+        }
+        self.capture()
+    }
+
     pub fn locate(&self) -> Result<(i32, i32)> {
         unsafe {
             let mut p = POINT::default();
@@ -226,6 +234,28 @@ impl Host {
         unsafe { mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0) };
         result
     }
+
+    pub fn click_client(&self, x: i32, y: i32) -> Result<()> {
+        self.click_client_hold(x, y, 90)
+    }
+
+    pub fn click_client_fast(&self, x: i32, y: i32) -> Result<()> {
+        self.click_client_hold(x, y, 35)
+    }
+
+    fn click_client_hold(&self, x: i32, y: i32, hold_ms: u64) -> Result<()> {
+        self.check()?;
+        let bounds = self.read_geometry()?;
+        if !(0 <= x && x < bounds[2] && 0 <= y && y < bounds[3]) {
+            bail!("目标超出窗口 {:?}", (x, y));
+        }
+        set_cursor_pos(bounds[0] + x, bounds[1] + y)?;
+        self.check()?;
+        unsafe { mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0) };
+        std::thread::sleep(Duration::from_millis(hold_ms));
+        unsafe { mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0) };
+        Ok(())
+    }
 }
 
 fn channel_stddev(im: &Bgr) -> f32 {
@@ -302,6 +332,9 @@ pub fn foreground_window() -> HWND {
 }
 
 pub fn activate_window(hwnd: HWND) -> Result<()> {
+    if foreground_window() == hwnd {
+        return Ok(());
+    }
     unsafe {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindow(hwnd, SW_RESTORE);
@@ -332,7 +365,7 @@ pub fn activate_window(hwnd: HWND) -> Result<()> {
         unsafe {
             let _ = SetForegroundWindow(hwnd);
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
     bail!("无法将战火勋章窗口切到前台");
 }

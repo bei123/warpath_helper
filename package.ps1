@@ -27,8 +27,9 @@ if (-not $Iscc) {
 $Version = $env:APP_VERSION
 if (-not $Version) { $Version = "1.0.0" }
 
-$Model = Join-Path $Root "models\ch_PP-OCRv3_rec_infer.onnx"
-if (-not (Test-Path $Model)) {
+$Model = Join-Path $Root "models\PP-OCRv6_rec_small.onnx"
+$Dict = Join-Path $Root "assets\ppocrv6_dict.txt"
+if (-not (Test-Path $Model) -or -not (Test-Path $Dict)) {
     Write-Host "OCR model missing, fetching..."
     & (Join-Path $Root "scripts\fetch-ocr-model.ps1")
     if (-not $?) { throw "fetch OCR model failed" }
@@ -45,6 +46,18 @@ Push-Location (Join-Path $Root "ui")
 & $Flutter build windows
 if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 Pop-Location
+
+$Preserve = Join-Path $DistRoot "_preserve"
+if (Test-Path $Preserve) {
+    Remove-Item $Preserve -Recurse -Force
+}
+New-Item -ItemType Directory -Path $Preserve | Out-Null
+foreach ($name in @("quiz_bank.json", "quiz_misses", "learned")) {
+    $src = Join-Path $Dist $name
+    if (Test-Path $src) {
+        Copy-Item $src (Join-Path $Preserve $name) -Recurse -Force
+    }
+}
 
 if (Test-Path $Dist) {
     Remove-Item $Dist -Recurse -Force
@@ -68,9 +81,9 @@ if (Test-Path $DirectML) {
 
 Copy-Item (Join-Path $Root "samples") (Join-Path $Dist "samples") -Recurse -Force
 New-Item -ItemType Directory -Path (Join-Path $Dist "models") | Out-Null
-Copy-Item (Join-Path $Root "models\ch_PP-OCRv3_rec_infer.onnx") (Join-Path $Dist "models") -Force
+Copy-Item (Join-Path $Root "models\PP-OCRv6_rec_small.onnx") (Join-Path $Dist "models") -Force
 New-Item -ItemType Directory -Path (Join-Path $Dist "assets") | Out-Null
-Copy-Item (Join-Path $Root "assets\ppocr_chars.txt") (Join-Path $Dist "assets") -Force
+Copy-Item (Join-Path $Root "assets\ppocrv6_dict.txt") (Join-Path $Dist "assets") -Force
 if (Test-Path (Join-Path $Root "learned")) {
     Copy-Item (Join-Path $Root "learned") (Join-Path $Dist "learned") -Recurse -Force
 }
@@ -85,6 +98,23 @@ foreach ($dll in $RuntimeDlls) {
     $src = Join-Path $env:SystemRoot "System32\$dll"
     if (-not (Test-Path $src)) { throw "missing runtime $dll" }
     Copy-Item $src (Join-Path $Dist $dll) -Force
+}
+
+foreach ($name in @("quiz_bank.json", "quiz_misses", "learned")) {
+    $src = Join-Path $Preserve $name
+    $dest = Join-Path $Dist $name
+    if (Test-Path $src) {
+        if (Test-Path $dest) {
+            Remove-Item $dest -Recurse -Force
+        }
+        Copy-Item $src $dest -Recurse -Force
+    }
+}
+if (Test-Path $Preserve) {
+    Remove-Item $Preserve -Recurse -Force
+}
+if (-not (Test-Path (Join-Path $Dist "quiz_bank.json")) -and (Test-Path (Join-Path $Root "quiz_bank.json"))) {
+    Copy-Item (Join-Path $Root "quiz_bank.json") (Join-Path $Dist "quiz_bank.json") -Force
 }
 
 Write-Host "Packaged to $Dist"
