@@ -3,7 +3,7 @@ use crate::cake_detect::{
     CLASS_NAMES, CakeDetector, CakeTemplate, DetectorConfig, Region, Target, make_template, template_too_large,
 };
 use crate::cake_overlay::CakeOverlay;
-use crate::control::{claim_cake_instance, stop_requested, watch_ui_stdin};
+use crate::control::{claim_cake_instance, claim_game_instance, stop_requested, watch_ui_stdin};
 use crate::frame::{Bgr, load_bgr, save_png};
 use crate::host::{grab_screen, init_dpi};
 use crate::paths::project_root;
@@ -153,6 +153,7 @@ pub fn run(args: CakeArgs) -> Result<()> {
     }
 
     claim_cake_instance()?;
+    claim_game_instance()?;
     watch_ui_stdin();
     let config = load_config();
     let region = config.region.as_ref().map(|item| Region {
@@ -173,8 +174,18 @@ pub fn run(args: CakeArgs) -> Result<()> {
         lead: config.lead,
         templates,
     });
+    if args.click {
+        let hwnd = crate::background::locate_game().context("请先打开战火勋章")?;
+        crate::host::ensure_click_access(hwnd)?;
+    }
     let mut grabber = CakeGrabber::new(region)?;
-    let overlay = CakeOverlay::start(region).ok();
+    let overlay = match CakeOverlay::start(region) {
+        Ok(overlay) => Some(overlay),
+        Err(err) => {
+            crate::logln!("检测框未能显示：{err}");
+            None
+        }
+    };
     set_timer_resolution(true);
     crate::logln!(
         "开始识别蛋糕区域 {}x{}，{}。按 F8 暂停点击，F9 或停止结束",
@@ -186,6 +197,9 @@ pub fn run(args: CakeArgs) -> Result<()> {
     let mut last_click = Instant::now() - Duration::from_secs(1);
     let mut clicking = args.click;
     let mut f8_was = false;
+    let mut last_targets = Vec::new();
+    let mut last_captured = Instant::now();
+    let mut last_ms = 0.0f32;
     loop {
         if stop_requested() || f_held(0x78) {
             set_timer_resolution(false);
@@ -198,8 +212,28 @@ pub fn run(args: CakeArgs) -> Result<()> {
             crate::logln!("{}", if clicking { "已开始点击" } else { "已暂停点击" });
         }
         f8_was = f8;
+        if !grabber.using_dxgi() {
+            if let Some(overlay) = overlay.as_ref() {
+                overlay.set_hidden(true);
+            }
+            std::thread::sleep(Duration::from_millis(4));
+        }
         let grabbed = grabber.grab_frame()?;
+        if !grabber.using_dxgi() {
+            if let Some(overlay) = overlay.as_ref() {
+                overlay.set_hidden(false);
+            }
+        }
+        if !grabbed.fresh {
+            if let Some(overlay) = overlay.as_ref() {
+                overlay.show(&last_targets, last_captured);
+            }
+            report_targets(&last_targets, clicking, last_ms);
+            std::thread::sleep(Duration::from_millis(2));
+            continue;
+        }
         let captured = grabbed.captured;
+        last_captured = captured;
         let detect_started = Instant::now();
         let targets = detector.detect(&grabbed.image, true);
         let detect_ms = detect_started.elapsed().as_secs_f32() * 1000.0;
@@ -210,6 +244,8 @@ pub fn run(args: CakeArgs) -> Result<()> {
             overlay.show(&targets, captured);
         }
         report_targets(&targets, clicking, detect_ms);
+        last_targets = targets;
+        last_ms = detect_ms;
         if !clicking {
             std::thread::sleep(Duration::from_millis(4));
         }
@@ -236,9 +272,11 @@ fn click_round(region: &Region, targets: &[Target], config: &CakeConfig, tracker
         return Ok(());
     }
     let mut clicked = false;
+    let gap = Duration::from_millis(config.interval_ms.max(config.hold_ms).max(8));
     for target in pick_targets(region, targets, config.largest_only) {
         if click_target(region, &target, config, tracker, captured)? {
             clicked = true;
+            std::thread::sleep(gap);
         }
     }
     if clicked {
@@ -637,6 +675,25 @@ mod tests {
     fn finds_cakes_on_sample_image() {
         let path = crate::paths::project_root().join("samples").join("cake.png");
         let targets = detect_image(&path).expect("sample cake image");
+        assert!(targets.iter().any(|item| item.class_id == 1), "{targets:?}");
+        assert!(targets.iter().any(|item| item.class_id == 2), "{targets:?}");
+        assert!(targets.iter().any(|item| item.class_id == 3), "{targets:?}");
+    }
+
+    #[test]
+    fn live_detect_finds_sample_cakes() {
+        let path = crate::paths::project_root().join("samples").join("cake.png");
+        let frame = load_bgr(&path).expect("sample cake image");
+        let templates = load_templates().unwrap();
+        let region = Region { left: 0, top: 0, width: frame.width as i32, height: frame.height as i32 };
+        let config = load_config();
+        let mut detector = CakeDetector::new(region, DetectorConfig {
+            match_threshold: config.match_threshold,
+            lead: config.lead,
+            templates,
+        });
+        let _ = detector.detect(&frame, true);
+        let targets = detector.detect(&frame, true);
         assert!(targets.iter().any(|item| item.class_id == 1), "{targets:?}");
         assert!(targets.iter().any(|item| item.class_id == 2), "{targets:?}");
         assert!(targets.iter().any(|item| item.class_id == 3), "{targets:?}");

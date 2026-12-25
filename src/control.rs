@@ -19,6 +19,7 @@ static INSTANCE: OnceLock<isize> = OnceLock::new();
 static DATA_INSTANCE: OnceLock<isize> = OnceLock::new();
 static QUIZ_INSTANCE: OnceLock<isize> = OnceLock::new();
 static CAKE_INSTANCE: OnceLock<isize> = OnceLock::new();
+static GAME_INSTANCE: OnceLock<isize> = OnceLock::new();
 
 pub fn request_stop() {
     STOP.store(true, Ordering::SeqCst);
@@ -80,6 +81,10 @@ pub fn claim_quiz_instance() -> Result<()> {
 
 pub fn claim_cake_instance() -> Result<()> {
     claim_named_instance("Local\\WarpathHelperCake", &CAKE_INSTANCE, "蛋糕冲分已在运行")
+}
+
+pub fn claim_game_instance() -> Result<()> {
+    claim_named_instance("Local\\WarpathHelperGame", &GAME_INSTANCE, "已有海军、竞答或蛋糕任务在运行")
 }
 
 pub fn watch_ui_stdin() {

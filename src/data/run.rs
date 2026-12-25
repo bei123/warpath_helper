@@ -5,7 +5,7 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use super::analyze::analyze_pid_map;
+use super::analyze::analyze_pid_map_with_stats;
 use super::api::{ApiClient, field_i64, field_str};
 use super::excel::{export_all_guilds, export_guild_report};
 use super::kvk::{
@@ -117,7 +117,15 @@ async fn run_guilds(api: &ApiClient, args: &DataArgs, gids: &[i64]) -> Result<()
         let pid_file = pid_dir.join(format!("{gnick}_{gid}_pids_data.json"));
         save_json(&pid_file, &pid_map)?;
         crate::logln!("PID数据已保存到: {}", pid_file.display());
-        let users = analyze_pid_map(&pid_map, start, end);
+        let (users, stats) = analyze_pid_map_with_stats(&pid_map, start, end);
+        if stats.failed > 0 || stats.partial > 0 || stats.empty > 0 {
+            crate::logln!(
+                "公会 {gid} 有 {} 名成员获取失败，{} 名战绩不完整，{} 名在统计区间内没有战绩",
+                stats.failed,
+                stats.partial,
+                stats.empty
+            );
+        }
         let report = report_dir.join(format!("final_report_{gnick}_{gid}_{current}.xlsx"));
         export_guild_report(&report, &users)?;
         crate::logln!("公会 {gnick}({gid}) 的报告已生成: {}", report.display());
@@ -159,6 +167,7 @@ async fn run_all_guilds(api: &ApiClient, args: &DataArgs) -> Result<()> {
         }
         page += 1;
         if page > 100 {
+            crate::logln!("联盟排行超过 {} 条，后续页未继续拉取", rows.len());
             break;
         }
     }
@@ -197,9 +206,7 @@ async fn run_all_guilds(api: &ApiClient, args: &DataArgs) -> Result<()> {
 
 pub fn run_data(args: DataArgs) -> Result<()> {
     crate::control::watch_ui_stdin();
-    if matches!(args.mode.as_str(), "single" | "multi" | "all" | "kvk") {
-        crate::control::claim_data_instance()?;
-    }
+    crate::control::claim_data_instance()?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     runtime.block_on(async move {
         let api = ApiClient::new(args.max_concurrent, args.max_retries, args.retry_delay)?;

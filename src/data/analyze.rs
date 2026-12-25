@@ -174,16 +174,33 @@ fn summarize(daily: &[DailyStat], start_day: i64, end_day: i64) -> (f64, f64, Op
     (total_kills, total_deaths, ratio, active_days, score_sum / span, tech)
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct PidMapStats {
+    pub failed: usize,
+    pub partial: usize,
+    pub empty: usize,
+}
+
 pub fn analyze_pid_map(data: &Value, start_day: i64, end_day: i64) -> Vec<UserSummary> {
+    analyze_pid_map_with_stats(data, start_day, end_day).0
+}
+
+pub fn analyze_pid_map_with_stats(data: &Value, start_day: i64, end_day: i64) -> (Vec<UserSummary>, PidMapStats) {
     let Some(map) = data.as_object() else {
-        return Vec::new();
+        return (Vec::new(), PidMapStats::default());
     };
     let mut users = Vec::new();
+    let mut stats = PidMapStats::default();
     for info in map.values() {
-        if field_i64(info, "Code") != 0 {
+        if info.get("error").is_some() || field_i64(info, "Code") != 0 {
+            stats.failed += 1;
             continue;
         }
+        if info.get("partial").and_then(Value::as_bool) == Some(true) {
+            stats.partial += 1;
+        }
         let Some(rows) = info.get("Data").and_then(Value::as_array) else {
+            stats.failed += 1;
             continue;
         };
         let mut entries = rows.clone();
@@ -205,6 +222,7 @@ pub fn analyze_pid_map(data: &Value, start_day: i64, end_day: i64) -> Vec<UserSu
             }
         }
         if daily.is_empty() {
+            stats.empty += 1;
             continue;
         }
         let (total_kills, total_deaths, kill_ratio, active_days, avg_battle_score, tech_power) =
@@ -222,7 +240,7 @@ pub fn analyze_pid_map(data: &Value, start_day: i64, end_day: i64) -> Vec<UserSu
             daily,
         });
     }
-    users
+    (users, stats)
 }
 
 pub fn group_users(users: &[UserSummary]) -> Vec<(String, Vec<&UserSummary>)> {
@@ -296,6 +314,22 @@ mod tests {
         let users = analyze_pid_map(&data, 20260701, 20260703);
         assert_eq!(users[0].active_days, 2);
         assert!((users[0].avg_battle_score - 200.0 / 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn counts_failed_and_partial_members() {
+        let data = json!({
+            "1": {"error": "获取数据失败"},
+            "2": {"Code": 0, "partial": true, "Data": [
+                {"day": 20260701, "nick": "乙", "sumkill": 100, "die": 50, "c_sumkill": 10, "c_die": 5, "maxpower": 100000000, "powers": {"tech": 1}}
+            ]},
+            "3": {"Code": 0, "Data": []}
+        });
+        let (users, stats) = analyze_pid_map_with_stats(&data, 20260701, 20260702);
+        assert_eq!(users.len(), 1);
+        assert_eq!(stats.failed, 1);
+        assert_eq!(stats.partial, 1);
+        assert_eq!(stats.empty, 1);
     }
 
     #[test]

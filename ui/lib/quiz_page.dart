@@ -66,11 +66,13 @@ class _QuizPageState extends State<QuizPage> {
     super.dispose();
   }
 
-  Future<void> _loadBank({bool refresh = false}) async {
-    setState(() {
-      _loading = true;
-      _status = refresh ? '正在更新题库' : '正在加载题库';
-    });
+  Future<void> _loadBank({bool refresh = false, bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _status = refresh ? '正在更新题库' : '正在加载题库';
+      });
+    }
     try {
       final file = _cacheFile();
       List<_QuizItem> items = [];
@@ -97,7 +99,7 @@ class _QuizPageState extends State<QuizPage> {
       if (!mounted) return;
       setState(() {
         _bank = items;
-        _status = '题库 ${items.length} 条';
+        if (!silent) _status = '题库 ${items.length} 条';
         _loading = false;
       });
       _filter();
@@ -105,7 +107,7 @@ class _QuizPageState extends State<QuizPage> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _status = '题库加载失败';
+        if (!silent) _status = '题库加载失败';
       });
     }
   }
@@ -127,11 +129,21 @@ class _QuizPageState extends State<QuizPage> {
       items.add(_QuizItem(
         id: row['id'] is int ? row['id'] as int : int.tryParse('${row['id']}') ?? 0,
         question: question,
-        answer: '${row['answer'] ?? ''}',
+        answer: _decodeAnswer(row['answer']),
         version: '${row['version'] ?? ''}',
       ));
     }
     return items;
+  }
+
+  String _decodeAnswer(Object? raw) {
+    final text = '${raw ?? ''}'.trim();
+    final serial = int.tryParse(text);
+    if (serial == null || serial < 10000 || serial > 80000) return text;
+    final date = DateTime(1899, 12, 30).add(Duration(days: serial));
+    if (date.year < 1900 || date.year > 2100) return text;
+    if (date.day == 1) return '${date.year}年${date.month}月';
+    return '${date.year}年${date.month}月${date.day}日';
   }
 
   void _filter() {
@@ -193,6 +205,9 @@ class _QuizPageState extends State<QuizPage> {
       }
       if (text.startsWith('note: run with') || text.startsWith('stack backtrace:')) {
         return;
+      }
+      if (text.startsWith('已把揭晓答案写入题库') || text.startsWith('已用揭晓答案更新题库')) {
+        unawaited(_loadBank(silent: true));
       }
       if (!mounted) return;
       setState(() => _status = text);

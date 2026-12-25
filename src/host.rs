@@ -77,10 +77,8 @@ impl Host {
             bail!("已停止");
         }
         unsafe {
-            if GetAsyncKeyState(121) as u16 & 0x8000 != 0
-                || (self.background.is_none() && GetForegroundWindow() != self.hwnd)
-            {
-                bail!("F10 或窗口失焦，已停止");
+            if GetAsyncKeyState(121) as u16 & 0x8000 != 0 {
+                bail!("F10 已停止");
             }
         }
         Ok(())

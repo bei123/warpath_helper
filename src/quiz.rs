@@ -47,6 +47,7 @@ pub fn run(args: QuizArgs) -> Result<()> {
     control::watch_ui_stdin();
     if args.once || args.watch {
         control::claim_quiz_instance()?;
+        control::claim_game_instance()?;
     }
     let mut bank = load_bank(args.update)?;
     if args.search.is_none() && args.image.is_none() && !args.once && !args.watch {
@@ -334,7 +335,14 @@ fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
     if question.is_empty() || !usable_answer(answer) || !readable_question(question) {
         return;
     }
-    if best_question(bank, question).is_some() {
+    if let Some(index) = bank.iter().position(|item| similarity(&item.question, question) >= 0.55) {
+        if bank[index].answer == answer {
+            return;
+        }
+        bank[index].answer = answer.to_string();
+        bank[index].version = "learned".into();
+        write_bank(bank);
+        crate::logln!("已用揭晓答案更新题库");
         return;
     }
     let id = bank.iter().map(|item| item.id).max().unwrap_or(0) + 1;
@@ -344,6 +352,14 @@ fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
         question: question.to_string(),
         answer: answer.to_string(),
     });
+    write_bank(bank);
+    crate::logln!("已把揭晓答案写入题库");
+}
+
+fn write_bank(bank: &[QuizItem]) {
+    if cfg!(test) {
+        return;
+    }
     let path = bank_path();
     let value = json!(
         bank.iter()
@@ -357,7 +373,6 @@ fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
     );
     if let Ok(bytes) = serde_json::to_vec(&value) {
         let _ = std::fs::write(&path, bytes);
-        crate::logln!("已把揭晓答案写入题库");
     }
 }
 
@@ -1822,5 +1837,22 @@ mod tests {
         for path in created {
             let _ = std::fs::remove_file(path);
         }
+    }
+
+    #[test]
+    fn excel_serial_becomes_date_text() {
+        assert_eq!(decode_bank_answer("16558".into()), "1945年5月");
+        assert_eq!(decode_bank_answer("16565".into()), "1945年5月8日");
+        assert_eq!(decode_bank_answer("145000".into()), "145000");
+    }
+
+    #[test]
+    fn learned_answer_updates_similar_question() {
+        let mut bank = sample_bank();
+        let question = bank[0].question.clone();
+        remember_answer(&mut bank, &question, "1938年");
+        assert_eq!(bank[0].answer, "1938年");
+        remember_answer(&mut bank, "这是一道题库里没有的新题目内容", "新答案");
+        assert!(bank.iter().any(|item| item.answer == "新答案"));
     }
 }

@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use super::analyze::{analyze_pid_map, trimmed_mean};
+use super::analyze::{analyze_pid_map_with_stats, trimmed_mean};
 use super::api::{ApiClient, field_i64, field_str};
 use super::excel::{TableCell, write_table, write_typed_table, write_typed_table_freeze};
 use crate::control::stop_requested;
@@ -219,7 +219,10 @@ async fn fetch_one_pid(api: &ApiClient, pid: i64, start_day: Option<i64>) -> Res
             Ok(value) => value,
             Err(err) if !all_rows.is_empty() => {
                 crate::logln!("PID {pid} 第 {page} 页获取失败，已保留前 {} 天: {err}", all_rows.len());
-                break;
+                let mut body = merged.unwrap_or_else(|| json!({"Code": 0, "Message": "ok", "Data": []}));
+                body["Data"] = Value::Array(all_rows);
+                body["partial"] = json!(true);
+                return Ok(body);
             }
             Err(err) => return Err(err),
         };
@@ -231,7 +234,10 @@ async fn fetch_one_pid(api: &ApiClient, pid: i64, start_day: Option<i64>) -> Res
                 "PID {pid} 第 {page} 页返回错误，已保留前 {} 天",
                 all_rows.len()
             );
-            break;
+            let mut body = merged.unwrap_or_else(|| json!({"Code": 0, "Message": "ok", "Data": []}));
+            body["Data"] = Value::Array(all_rows);
+            body["partial"] = json!(true);
+            return Ok(body);
         }
         let rows = value
             .get("Data")
@@ -253,7 +259,10 @@ async fn fetch_one_pid(api: &ApiClient, pid: i64, start_day: Option<i64>) -> Res
         page += 1;
         if page > PID_PAGE_LIMIT {
             crate::logln!("PID {pid} 战绩超过 {} 天，后续历史未继续拉取", PID_PAGE_SIZE * PID_PAGE_LIMIT as usize);
-            break;
+            let mut body = merged.unwrap_or_else(|| json!({"Code": 0, "Message": "ok", "Data": []}));
+            body["Data"] = Value::Array(all_rows);
+            body["partial"] = json!(true);
+            return Ok(body);
         }
     }
     let mut body = merged.unwrap_or_else(|| json!({"Code": 0, "Message": "ok", "Data": []}));
@@ -311,7 +320,14 @@ async fn member_average_row(api: &ApiClient, row: &Value, start_day: i64, end_da
             let pids = extract_pids(&body);
             match fetch_pid_details(api, &pids, Some(start_day)).await {
                 Ok(pid_map) => {
-                    let users = analyze_pid_map(&pid_map, start_day, end_day);
+                    let (users, stats) = analyze_pid_map_with_stats(&pid_map, start_day, end_day);
+                    if stats.failed > 0 || stats.partial > 0 {
+                        crate::logln!(
+                            "赛季公会成员获取失败 {}，战绩不完整 {}",
+                            stats.failed,
+                            stats.partial
+                        );
+                    }
                     let kills: Vec<f64> = users.iter().map(|u| u.total_kills).collect();
                     let deaths: Vec<f64> = users.iter().map(|u| u.total_deaths).collect();
                     let ratios: Vec<f64> = users.iter().filter_map(|u| u.kill_ratio).collect();

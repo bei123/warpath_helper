@@ -170,6 +170,9 @@ class _CakePageState extends State<CakePage> {
             _stats = '高${row['high'] ?? 0} 中${row['mid'] ?? 0} 低${row['low'] ?? 0}';
             final ms = row['ms'];
             _speed = ms == null ? '' : '识别 ${ms}ms';
+            if (row['clicking'] is bool) {
+              _clicking = row['clicking'] as bool;
+            }
           });
         }
       } catch (_) {}
@@ -234,7 +237,7 @@ class _CakePageState extends State<CakePage> {
             ),
             if (_watching) ...[
               const SizedBox(height: 10),
-              Text(_clicking ? '正在点击，检测框仍显示在游戏区域上。' : '检测框已显示在游戏区域上。', style: const TextStyle(color: _gold)),
+              Text(_clicking ? '正在点击，检测框仍显示在游戏区域上。' : '已暂停点击，检测框仍显示在游戏区域上。', style: const TextStyle(color: _gold)),
             ],
             const Spacer(),
             DecoratedBox(

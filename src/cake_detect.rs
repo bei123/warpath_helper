@@ -203,33 +203,45 @@ impl CakeDetector {
         let moving = from_motion(small, &gray, &motion, &template_refs, scale, self.region, self.fall);
         let high: Vec<&CakeTemplate> = template_refs.iter().copied().filter(|item| item.priority == 1).collect();
         let others: Vec<&CakeTemplate> = template_refs.iter().copied().filter(|item| item.priority != 1).collect();
-        let mut spawning = Vec::new();
-        let mut statics = Vec::new();
-        if !high.is_empty() {
-            if fast {
-                spawning = from_top(small, &gray, &high, &self.variants, scale, self.region, self.config.match_threshold, self.fall);
-            }
-            statics = from_template(small, &gray, &high, &self.variants, scale, self.region, self.config.match_threshold, self.fall, fast, false);
-        }
-        if !others.is_empty() {
-            if fast {
-                spawning.extend(from_top(small, &gray, &others, &self.variants, scale, self.region, self.config.match_threshold, self.fall));
-            }
-            statics.extend(from_template(
-                small,
-                &gray,
-                &others,
-                &self.variants,
-                scale,
-                self.region,
-                self.config.match_threshold,
-                self.fall,
-                fast,
-                true,
-            ));
-        }
-        statics.extend(from_partial(small, &gray, &template_refs, &self.variants, scale, self.region, self.config.match_threshold, self.fall));
-        statics.extend(from_core(small, &gray, &template_refs, &self.variants, scale, self.region, self.config.match_threshold, self.fall));
+        let threshold = self.config.match_threshold;
+        let fall = self.fall;
+        let region = self.region;
+        let variants = &self.variants;
+        let (mut spawning, mut statics) = std::thread::scope(|scope| {
+            let high_job = scope.spawn(|| {
+                let mut spawning = Vec::new();
+                let mut statics = Vec::new();
+                if !high.is_empty() {
+                    if fast {
+                        spawning = from_top(small, &gray, &high, variants, scale, region, threshold, fall);
+                    }
+                    statics = from_template(small, &gray, &high, variants, scale, region, threshold, fall, fast, false);
+                }
+                (spawning, statics)
+            });
+            let other_job = scope.spawn(|| {
+                let mut spawning = Vec::new();
+                let mut statics = Vec::new();
+                if !others.is_empty() {
+                    if fast {
+                        spawning = from_top(small, &gray, &others, variants, scale, region, threshold, fall);
+                    }
+                    statics = from_template(small, &gray, &others, variants, scale, region, threshold, fall, fast, true);
+                }
+                (spawning, statics)
+            });
+            let edge_job = scope.spawn(|| {
+                let mut statics = from_partial(small, &gray, &template_refs, variants, scale, region, threshold, fall, fast);
+                statics.extend(from_core(small, &gray, &template_refs, variants, scale, region, threshold, fall));
+                statics
+            });
+            let (mut spawning, mut statics) = high_job.join().expect("high cake scan");
+            let (other_spawn, other_static) = other_job.join().expect("mid/low cake scan");
+            spawning.extend(other_spawn);
+            statics.extend(other_static);
+            statics.extend(edge_job.join().expect("edge cake scan"));
+            (spawning, statics)
+        });
         let mut targets = nms({
             let mut all = moving;
             all.append(&mut spawning);
@@ -616,10 +628,17 @@ fn match_grays(gray: &Gray, templs: &[&Gray]) -> Vec<Option<MatchMap>> {
     })
 }
 
-fn from_partial(small: &Bgr, gray: &Gray, templates: &[&CakeTemplate], variants: &[ScaledTemplate], scale: f32, region: Region, threshold: f32, fall: f32) -> Vec<Target> {
+fn from_partial(small: &Bgr, gray: &Gray, templates: &[&CakeTemplate], variants: &[ScaledTemplate], scale: f32, region: Region, threshold: f32, fall: f32, fast: bool) -> Vec<Target> {
     let max_th = variants.iter().map(|item| item.th).max().unwrap_or(24);
-    let band = (max_th + 10).min(gray.height);
-    let mut found = scan_partial_band(small, gray, templates, variants, scale, region, threshold, fall, 0, band, 0);
+    let band = if fast {
+        ((max_th * 2 / 3) + 12).min(gray.height)
+    } else {
+        (max_th + 10).min(gray.height)
+    };
+    let mut found = Vec::new();
+    if !fast {
+        found = scan_partial_band(small, gray, templates, variants, scale, region, threshold, fall, 0, band, 0);
+    }
     let bottom = gray.height.saturating_sub(band);
     if bottom > 0 {
         found.extend(scan_partial_band(small, gray, templates, variants, scale, region, threshold, fall, bottom, gray.height - bottom, bottom));
@@ -659,8 +678,8 @@ fn scan_core_band(small: &Bgr, gray: &Gray, templates: &[&CakeTemplate], variant
     if cores.is_empty() {
         return found;
     }
-    let pad_x = max_tw;
-    let pad_y = max_th;
+    let pad_x = (max_tw / 2).max(8);
+    let pad_y = (max_th / 2).max(8);
     let padded = pad_gray(&band, pad_x, pad_y);
     let maps = match_grays(&padded, &cores.iter().map(|item| &item.3).collect::<Vec<_>>());
     for ((priority, tw, th, core), map) in cores.iter().zip(maps) {
@@ -727,8 +746,8 @@ fn scan_partial_band(small: &Bgr, gray: &Gray, templates: &[&CakeTemplate], vari
     if prepared.is_empty() {
         return found;
     }
-    let pad_x = max_tw;
-    let pad_y = max_th;
+    let pad_x = (max_tw / 2).max(8);
+    let pad_y = (max_th / 2).max(8);
     let padded = pad_gray(&band, pad_x, pad_y);
     let cut = (threshold - 0.04).max(0.54);
     let maps = match_variants(&padded, &prepared);

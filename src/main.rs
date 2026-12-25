@@ -171,6 +171,7 @@ fn run() -> Result<()> {
         return Ok(());
     }
     claim_instance()?;
+    warpath_helper::control::claim_game_instance()?;
     watch_ui_stdin();
     if args.bg_sync && !args.background {
         bail!("--bg-sync 需配合 --background");

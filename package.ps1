@@ -132,13 +132,17 @@ if (-not (Test-Path (Join-Path $Dist "cake_config.json")) -and (Test-Path (Join-
 Write-Host "Packaged to $Dist"
 Get-ChildItem $Dist | Select-Object Name, Length, Mode
 
-if (-not $Iscc) {
-    throw "Inno Setup 6 not found. Install JRSoftware.InnoSetup and rerun package.ps1"
+if ($Iscc) {
+    Write-Host "Building installer..."
+    $Iss = Join-Path $Root "installer\warpath_helper.iss"
+    & $Iscc "/DMyAppVersion=`"$Version`"" $Iss
+    if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
+    Get-ChildItem $DistRoot -Filter "*.exe" | Select-Object Name, Length, FullName
+} else {
+    Write-Host "Inno Setup 6 not found, skipped installer"
 }
 
-Write-Host "Building installer..."
-$Iss = Join-Path $Root "installer\warpath_helper.iss"
-& $Iscc "/DMyAppVersion=`"$Version`"" $Iss
-if ($LASTEXITCODE -ne 0) { throw "installer build failed" }
-
-Get-ChildItem $DistRoot -Filter "*.exe" | Select-Object Name, Length, FullName
+$Zip = Join-Path $DistRoot "warpath_helper-$Version-windows-x64.zip"
+if (Test-Path $Zip) { Remove-Item $Zip -Force }
+Compress-Archive -Path $Dist -DestinationPath $Zip -Force
+Get-Item $Zip | Select-Object Name, Length, FullName

@@ -15,6 +15,7 @@ use windows_capture::monitor::Monitor;
 pub struct CakeFrame {
     pub image: Bgr,
     pub captured: Instant,
+    pub fresh: bool,
 }
 
 pub struct CakeGrabber {
@@ -58,19 +59,28 @@ impl CakeGrabber {
         Ok(self.grab_frame()?.image)
     }
 
+    pub fn using_dxgi(&self) -> bool {
+        self.dxgi.is_some()
+    }
+
     pub fn grab_frame(&mut self) -> Result<CakeFrame> {
         if let Some(dxgi) = self.dxgi.as_mut() {
             match dxgi.grab() {
                 Ok(Some(frame)) => {
                     self.last = Some(frame.clone());
                     self.last_captured = Instant::now();
-                    return Ok(CakeFrame { image: frame, captured: self.last_captured });
+                    return Ok(CakeFrame {
+                        image: frame,
+                        captured: self.last_captured,
+                        fresh: true,
+                    });
                 }
                 Ok(None) => {
                     if let Some(frame) = &self.last {
                         return Ok(CakeFrame {
                             image: frame.clone(),
                             captured: self.last_captured,
+                            fresh: false,
                         });
                     }
                 }
@@ -82,7 +92,11 @@ impl CakeGrabber {
         let frame = self.gdi.grab(self.region.left, self.region.top)?;
         self.last = Some(frame.clone());
         self.last_captured = Instant::now();
-        Ok(CakeFrame { image: frame, captured: self.last_captured })
+        Ok(CakeFrame {
+            image: frame,
+            captured: self.last_captured,
+            fresh: true,
+        })
     }
 }
 
