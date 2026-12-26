@@ -19,13 +19,13 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、
 从 [GitHub Releases](https://github.com/bei123/warpath_helper/releases) 下载安装包或便携 zip。本地打包后也可以直接用：
 
 ```text
-dist\warpath_helper-Setup-1.2.6.exe
+dist\warpath_helper-Setup-1.2.9.exe
 dist\warpath_helper\warpath_helper_ui.exe
 ```
 
 安装包默认装到当前用户目录。装好后启动 `warpath_helper_ui.exe`。
 
-已经装好的旧版本如果还不会走新的更新逻辑，需要先手动安装一次 1.2.6。
+已经装好的 1.2.6 到 1.2.8 如果应用内更新后仍停在旧版本，需要先手动安装一次 1.2.9。
 
 ## 功能
 
@@ -196,10 +196,10 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 脚本会编译后端和界面，生成：
 
 - `dist\warpath_helper\`
-- `dist\warpath_helper-Setup-1.2.6.exe`
-- `dist\warpath_helper-1.2.6-windows-x64.zip`
+- `dist\warpath_helper-Setup-1.2.9.exe`
+- `dist\warpath_helper-1.2.9-windows-x64.zip`
 
-没有安装 Inno Setup 6 时仍会生成发行目录和 zip。可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.6"`。
+没有安装 Inno Setup 6 时仍会生成发行目录和 zip。可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.9"`。
 
 ## 命令行
 
@@ -283,8 +283,8 @@ flutter analyze
 打 `v*` 标签并推送后，`.github/workflows/release.yml` 会发布 GitHub Release，附带安装包和便携 zip：
 
 ```powershell
-git tag v1.2.6
-git push origin v1.2.6
+git tag v1.2.9
+git push origin v1.2.9
 ```
 
 也可以在 Actions 页面手动运行 Release，并填写标签名。标签版本需要和打包版本一致。

@@ -6,7 +6,7 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $Version) {
-    if ($env:APP_VERSION) { $Version = $env:APP_VERSION } else { $Version = "1.2.6" }
+    if ($env:APP_VERSION) { $Version = $env:APP_VERSION } else { $Version = "1.2.9" }
 }
 if (-not $OutDir) {
     $OutDir = Join-Path $Root "dist\update-site"

@@ -292,22 +292,71 @@ Future<void> _downloadChunks(AppUpdate update, File file, void Function(double p
   }
 }
 
+String updateApplyScript() {
+  return r'''
+param(
+  [Parameter(Mandatory = $true)][string]$Setup,
+  [Parameter(Mandatory = $true)][string]$Dir,
+  [Parameter(Mandatory = $true)][string]$Ui
+)
+$ErrorActionPreference = "Stop"
+Start-Sleep -Seconds 2
+Get-Process -Name "warpath_helper", "warpath_helper_ui" -ErrorAction SilentlyContinue |
+  Stop-Process -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+$log = Join-Path $env:TEMP "warpath_helper_update\setup.log"
+$setupArgs = @(
+  "/VERYSILENT",
+  "/SUPPRESSMSGBOXES",
+  "/DIR=`"$Dir`"",
+  "/CLOSEAPPLICATIONS",
+  "/NORESTART",
+  "/LOG=`"$log`""
+)
+$setupProcess = Start-Process -FilePath $Setup -ArgumentList $setupArgs -Wait -PassThru
+if ($setupProcess.ExitCode -ne 0) {
+  throw "Setup failed with exit code $($setupProcess.ExitCode)"
+}
+if (Test-Path -LiteralPath $Ui) {
+  Start-Process -FilePath $Ui
+}
+''';
+}
+
+List<String> updateApplyArgs({
+  required String scriptPath,
+  required String setupPath,
+  required String appDir,
+  required String uiPath,
+}) {
+  return [
+    '-NoProfile',
+    '-ExecutionPolicy',
+    'Bypass',
+    '-File',
+    scriptPath,
+    '-Setup',
+    setupPath,
+    '-Dir',
+    appDir,
+    '-Ui',
+    uiPath,
+  ];
+}
+
 Future<void> launchAppUpdate(File setup) async {
   final appDir = currentAppDir();
   final ui = File('$appDir\\warpath_helper_ui.exe');
   final script = File('${setup.parent.path}\\apply_update.ps1');
-  String quote(String value) => value.replaceAll("'", "''");
-  script.writeAsStringSync('''
-\$ErrorActionPreference = "Stop"
-Start-Sleep -Seconds 2
-Start-Process -FilePath '${quote(setup.path)}' -ArgumentList '/SILENT','/DIR=${quote(appDir)}','/CLOSEAPPLICATIONS','/NORESTART' -Wait
-if (Test-Path '${quote(ui.path)}') {
-  Start-Process -FilePath '${quote(ui.path)}'
-}
-''');
+  script.writeAsStringSync(updateApplyScript());
   await Process.start(
     'powershell.exe',
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script.path],
+    updateApplyArgs(
+      scriptPath: script.path,
+      setupPath: setup.path,
+      appDir: appDir,
+      uiPath: ui.path,
+    ),
     mode: ProcessStartMode.detached,
   );
 }

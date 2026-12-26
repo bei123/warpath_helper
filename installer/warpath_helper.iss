@@ -1,6 +1,6 @@
 ﻿#define MyAppName "战火勋章助手"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.6"
+  #define MyAppVersion "1.2.9"
 #endif
 #define MyAppPublisher "warpath"
 #define MyAppExeName "warpath_helper_ui.exe"
