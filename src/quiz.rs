@@ -271,14 +271,27 @@ fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool> {
     let bounds_h = host.bounds[3].max(1);
     let click_x = x * bounds_w / frame.width.max(1) as i32;
     let click_y = y * bounds_h / frame.height.max(1) as i32;
+    let selected_now = |shot: &Bgr| {
+        let check_x = x * shot.width.max(1) as i32 / frame.width.max(1) as i32;
+        let check_y = y * shot.height.max(1) as i32 / frame.height.max(1) as i32;
+        option_selected(shot, check_x, check_y)
+    };
+    if selected_now(frame) {
+        crate::logln!("已点击选项 {choice}");
+        return Ok(true);
+    }
     host::activate_window(host.hwnd)?;
     for attempt in 1..=3 {
+        if let Ok(before) = host.capture() {
+            if selected_now(&before) {
+                crate::logln!("已点击选项 {choice}");
+                return Ok(true);
+            }
+        }
         host.click_client_fast(click_x, click_y)?;
         std::thread::sleep(std::time::Duration::from_millis(90));
-        if let Ok(after) = host.capture_latest() {
-            let check_x = x * after.width.max(1) as i32 / frame.width.max(1) as i32;
-            let check_y = y * after.height.max(1) as i32 / frame.height.max(1) as i32;
-            if option_selected(&after, check_x, check_y) {
+        if let Ok(after) = host.capture() {
+            if selected_now(&after) {
                 crate::logln!("已点击选项 {choice}");
                 return Ok(true);
             }
@@ -289,28 +302,64 @@ fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool> {
 }
 
 pub fn option_selected(frame: &Bgr, x: i32, y: i32) -> bool {
-    let half_w = (frame.width as i32 / 10).clamp(36, 140);
-    let half_h = (frame.height as i32 / 36).clamp(12, 22);
-    let x0 = (x - half_w).max(0) as usize;
-    let y0 = (y - half_h).max(0) as usize;
-    let x1 = ((x + half_w) as usize).min(frame.width);
-    let y1 = ((y + half_h) as usize).min(frame.height);
-    let mut gold = 0usize;
-    let mut y = y0;
-    while y < y1 {
-        let mut x = x0;
-        while x < x1 {
-            if gold_border(frame.pixel(x, y)) {
-                gold += 1;
-                if gold >= 24 {
-                    return true;
-                }
-            }
-            x += 2;
+    let max_dy = (frame.height as i32 * 5 / 100).clamp(18, 56);
+    let min_run = (frame.width * 10 / 100).max(48);
+    gold_run_near(frame, x, y, -1, max_dy, min_run) || gold_run_near(frame, x, y, 1, max_dy, min_run)
+}
+
+fn gold_run_near(frame: &Bgr, x: i32, y: i32, dir: i32, max_dy: i32, min_run: usize) -> bool {
+    for dy in 0..=max_dy {
+        let yy = y + dir * dy;
+        if yy < 0 || yy >= frame.height as i32 {
+            break;
         }
-        y += 2;
+        if gold_run_through(frame, x, yy as usize, min_run) {
+            return true;
+        }
     }
     false
+}
+
+fn gold_run_through(frame: &Bgr, x: i32, y: usize, min_run: usize) -> bool {
+    if y >= frame.height || frame.width == 0 {
+        return false;
+    }
+    let mut run = 0usize;
+    let mut best = 0usize;
+    let mut best_x0 = 0usize;
+    let mut best_x1 = 0usize;
+    let mut run_x0 = 0usize;
+    let mut gap = 0usize;
+    for xx in 0..frame.width {
+        if gold_border(frame.pixel(xx, y)) {
+            if run == 0 {
+                run_x0 = xx;
+            }
+            run += 1;
+            gap = 0;
+        } else if run > 0 && gap < 2 {
+            gap += 1;
+            run += 1;
+        } else {
+            if run > best {
+                best = run;
+                best_x0 = run_x0;
+                best_x1 = xx.saturating_sub(gap + 1);
+            }
+            run = 0;
+            gap = 0;
+        }
+    }
+    if run > best {
+        best = run;
+        best_x0 = run_x0;
+        best_x1 = frame.width.saturating_sub(1);
+    }
+    if best < min_run {
+        return false;
+    }
+    let click_x = x.clamp(0, frame.width.saturating_sub(1) as i32) as usize;
+    click_x + 12 >= best_x0 && click_x <= best_x1 + 12
 }
 
 fn gold_border(pixel: [u8; 3]) -> bool {
@@ -924,8 +973,20 @@ fn best_choice(answer: &str, options: &[String]) -> Option<String> {
     let folded_answer = fold_match(answer);
     let mut best: Option<(usize, f32)> = None;
     for (index, option) in options.iter().enumerate() {
-        let score = similarity(&folded_answer, &fold_match(option));
-        if best.as_ref().is_none_or(|(_, prev)| score > *prev) {
+        let folded_option = fold_match(option);
+        let score = similarity(&folded_answer, &folded_option);
+        let better = match best {
+            None => true,
+            Some((_, prev)) if score > prev + 0.001 => true,
+            Some((prev_index, prev)) if (score - prev).abs() <= 0.001 => {
+                let prev_len = fold_match(&options[prev_index]).chars().count();
+                let cur_len = folded_option.chars().count();
+                let answer_len = folded_answer.chars().count();
+                cur_len.abs_diff(answer_len) < prev_len.abs_diff(answer_len)
+            }
+            _ => false,
+        };
+        if better {
             best = Some((index, score));
         }
     }
@@ -1524,20 +1585,26 @@ fn read_option(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize) -> Resul
     let lines = text_lines(frame, x0, y0, text_x1, y1);
     let short_row = y1.saturating_sub(y0) < (frame.height * 5 / 100).max(40);
     let mut raw = String::new();
-    if lines.len() <= 1 || short_row {
-        raw = clean_option(&ocr_option_rect(frame, x0, y0, text_x1, y1)?);
+    let split_lines = if lines.len() > 1 {
+        lines.clone()
+    } else if lines.first().is_some_and(|&(ly0, ly1)| ly1.saturating_sub(ly0) > 36) || (lines.is_empty() && y1 > y0 + 40) {
+        option_text_gap(frame, x0, y0, text_x1, y1)
+            .map(|gap| vec![(y0, gap), (gap, y1)])
+            .unwrap_or_default()
     } else {
-        for (index, &(ly0, ly1)) in lines.iter().enumerate() {
+        Vec::new()
+    };
+    if split_lines.len() > 1 && !short_row {
+        for &(ly0, ly1) in &split_lines {
             let line = clean_option(&ocr_option_rect(frame, x0, ly0, text_x1, ly1)?);
             let line = line.trim_end_matches("正确").trim().to_string();
-            if line.is_empty() {
-                continue;
-            }
-            if index > 0 && line.chars().count() > 4 {
+            if line.is_empty() || line.contains("已选择") || line == "正确" {
                 continue;
             }
             raw.push_str(&line);
         }
+    } else {
+        raw = clean_option(&ocr_option_rect(frame, x0, y0, text_x1, y1)?);
     }
     let mut text = strip_option_noise(&normalize_kind_ocr(raw.trim_end_matches("正确").trim()));
     if text.is_empty()
@@ -1570,6 +1637,41 @@ fn normalize_kind_ocr(text: &str) -> String {
         return fixed.into_iter().collect();
     }
     text.to_string()
+}
+
+fn option_text_gap(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize) -> Option<usize> {
+    let x0 = x0.min(frame.width);
+    let x1 = x1.min(frame.width);
+    let y0 = y0.min(frame.height);
+    let y1 = y1.min(frame.height);
+    if y1 < y0 + 36 || x1 <= x0 + 8 {
+        return None;
+    }
+    let mid0 = y0 + (y1 - y0) / 3;
+    let mid1 = y0 + (y1 - y0) * 2 / 3;
+    let ink = |y: usize| {
+        (x0..x1)
+            .filter(|&x| {
+                let [b, g, r] = frame.pixel(x, y);
+                light([b, g, r]) || (r as u16 + g as u16 + b as u16) > 500
+            })
+            .count()
+    };
+    let mut best_y = mid0;
+    let mut best_ink = usize::MAX;
+    for y in mid0..mid1 {
+        let count = ink(y);
+        if count < best_ink {
+            best_ink = count;
+            best_y = y;
+        }
+    }
+    let edge = ink(y0 + 4).max(ink(y1.saturating_sub(5)));
+    if best_ink + 8 < edge && best_y > y0 + 8 && best_y + 8 < y1 {
+        Some(best_y)
+    } else {
+        None
+    }
 }
 
 fn text_lines(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize) -> Vec<(usize, usize)> {
@@ -2064,6 +2166,20 @@ mod tests {
     fn choice_follows_answer_text() {
         let options = vec!["所有人".into(), "游戏管理员".into(), "联盟官员或盟主".into(), "城市官员".into()];
         assert_eq!(best_choice("联盟官员或盟主", &options).as_deref(), Some("C"));
+        let reputation = vec![
+            "所有上阵部队移动速度提升2.5%".into(),
+            "所有上阵部队耐久提升2.5%".into(),
+            "所有上阵部队耐久提升5%".into(),
+            "所有上阵部队移动速度提升5%".into(),
+        ];
+        assert_eq!(best_choice("所有上阵部队移动速度提升5%", &reputation).as_deref(), Some("D"));
+        let truncated = vec![
+            "所有上阵部队移动".into(),
+            "所有上阵部队耐久".into(),
+            "所有上阵部队耐久提升5%".into(),
+            "所有上阵部队移动速度提升5%".into(),
+        ];
+        assert_eq!(best_choice("所有上阵部队移动速度提升5%", &truncated).as_deref(), Some("D"));
     }
 
     #[test]

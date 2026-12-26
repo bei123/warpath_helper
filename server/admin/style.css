@@ -1,0 +1,223 @@
+:root {
+  --bg: #101214;
+  --panel: #181c20;
+  --raised: #20262c;
+  --line: #2c343c;
+  --text: #e8e2d6;
+  --muted: #9aa3ad;
+  --gold: #d4a24a;
+  --gold-dim: #8c6a2e;
+  --danger: #e07a7a;
+  --focus: #f0c36a;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/1.5 "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+
+[v-cloak] { display: none; }
+
+.skip-link {
+  position: absolute;
+  left: 12px;
+  top: -48px;
+  z-index: 10;
+  padding: 8px 12px;
+  background: var(--gold);
+  color: #1a1408;
+}
+
+.skip-link:focus { top: 12px; }
+
+.topbar, main {
+  width: min(1120px, calc(100% - 32px));
+  margin: 0 auto;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: end;
+  padding: 28px 0 12px;
+}
+
+.eyebrow {
+  margin: 0 0 4px;
+  color: var(--gold);
+  letter-spacing: 0.08em;
+  font-size: 12px;
+}
+
+h1, h2, p { margin: 0; }
+
+h1 { font-size: 28px; font-weight: 650; }
+
+.topbar-actions, .toolbar, .tabs, .login-card form, .stats {
+  display: flex;
+  gap: 10px;
+}
+
+.topbar-actions { align-items: center; }
+
+main { padding: 12px 0 48px; }
+
+.login-card, .panel, .card, .stats article {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+
+.login-card {
+  max-width: 420px;
+  padding: 24px;
+}
+
+.login-card p, .card-head p, .empty, .meta dt {
+  color: var(--muted);
+}
+
+.login-card form {
+  flex-direction: column;
+  margin-top: 18px;
+}
+
+label, .search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+input, button {
+  font: inherit;
+  border-radius: 10px;
+}
+
+input {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  background: #0c0e10;
+  color: var(--text);
+}
+
+button {
+  padding: 9px 14px;
+  border: 0;
+  background: var(--gold);
+  color: #1a1408;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+button.ghost, .tabs button {
+  background: var(--raised);
+  color: var(--text);
+  border: 1px solid var(--line);
+}
+
+.tabs button.active {
+  border-color: var(--gold-dim);
+  color: var(--gold);
+}
+
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.error { color: var(--danger); margin-top: 10px; }
+
+.stats {
+  margin: 8px 0 18px;
+}
+
+.stats article {
+  flex: 1;
+  padding: 16px 18px;
+}
+
+.stats span { color: var(--muted); display: block; }
+.stats strong { font-size: 28px; }
+
+.toolbar {
+  justify-content: space-between;
+  align-items: end;
+  margin-bottom: 16px;
+  flex-wrap: wrap;
+}
+
+.search { min-width: min(320px, 100%); flex: 1; }
+
+.panel { padding: 18px; }
+.panel h2 { margin-bottom: 14px; }
+
+.card { padding: 14px; margin-top: 12px; background: var(--raised); }
+
+.card-head {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: start;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.card-head.static { cursor: default; }
+
+.card-head p, time { font-size: 13px; }
+time { white-space: nowrap; }
+
+.meta {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 12px 0 0;
+}
+
+.meta div { min-width: 0; }
+.meta dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+
+pre {
+  margin: 12px 0 0;
+  padding: 12px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: #0c0e10;
+  border-radius: 10px;
+}
+
+.miss-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.miss-card a, .miss-card button { color: var(--gold); }
+.miss-card button { margin-top: 12px; }
+.miss-card img {
+  display: block;
+  width: 100%;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0c0e10;
+}
+
+@media (max-width: 760px) {
+  .topbar, .toolbar, .stats { flex-direction: column; align-items: stretch; }
+  .meta { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

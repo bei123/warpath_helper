@@ -24,6 +24,7 @@ if (OUTBOUND_PROXY && process.env.NODE_USE_ENV_PROXY !== '1') {
 }
 
 const ROOT = __dirname;
+const ADMIN_DIR = path.join(ROOT, 'admin');
 const PORT = Number(process.env.PORT || 8787);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const UPDATE_DIR = path.resolve(process.env.UPDATE_DIR || path.join(DATA_DIR, 'updates'));
@@ -414,60 +415,32 @@ function listJsonFiles(dir) {
     .sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }
 
-function adminPage() {
-  return `<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <title>战火勋章助手设备与日志</title>
-  <style>
-    body { font-family: sans-serif; background: #101214; color: #e8e2d6; margin: 24px; }
-    input, button { font-size: 14px; padding: 6px 10px; }
-    table { border-collapse: collapse; width: 100%; margin-top: 16px; }
-    th, td { border-bottom: 1px solid #2c343c; text-align: left; padding: 8px; vertical-align: top; }
-    pre { white-space: pre-wrap; background: #0c0e10; padding: 12px; }
-    a { color: #d4a24a; }
-  </style>
-</head>
-<body>
-  <h1>设备与运行日志</h1>
-  <p>输入管理口令后查看已上报的硬件信息和日志。</p>
-  <input id="token" type="password" placeholder="ADMIN_TOKEN" size="48">
-  <button onclick="loadAll()">查看</button>
-  <h2>设备</h2>
-  <div id="devices">还没有数据</div>
-  <h2>日志</h2>
-  <div id="logs">还没有数据</div>
-  <h2>未命中截图</h2>
-  <div id="misses">还没有数据</div>
-  <script>
-    const adminBase = location.pathname.replace(/\/admin\/?$/, '/');
-    async function loadAll() {
-      const token = document.getElementById('token').value.trim();
-      const headers = { Authorization: 'Bearer ' + token };
-      const devices = await fetch(adminBase + 'api/admin/devices', { headers }).then(r => r.json());
-      const logs = await fetch(adminBase + 'api/admin/logs', { headers }).then(r => r.json());
-      const misses = await fetch(adminBase + 'api/admin/misses', { headers }).then(r => r.json());
-      if (devices.error) { document.getElementById('devices').textContent = devices.error; return; }
-      document.getElementById('devices').innerHTML = '<table><tr><th>设备</th><th>版本</th><th>主机</th><th>系统</th><th>CPU</th><th>更新时间</th></tr>' +
-        (devices.items || []).map(item => '<tr><td>' + (item.deviceId || '') + '</td><td>' + (item.appVersion || '') + '</td><td>' +
-        ((item.hardware && item.hardware.hostname) || '') + '</td><td>' + ((item.hardware && item.hardware.os) || '') + '</td><td>' +
-        ((item.hardware && item.hardware.cpu) || '') + '</td><td>' + (item.updatedAt || '') +
-        '</td></tr><tr><td colspan="6"><pre>' + JSON.stringify(item.hardware || item, null, 2) + '</pre></td></tr>').join('') + '</table>';
-      document.getElementById('logs').innerHTML = (logs.items || []).map(item =>
-        '<h3>' + (item.deviceId || '') + ' · ' + (item.updatedAt || '') + '</h3><pre>' +
-        String(item.text || '').replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch])) + '</pre>').join('') || '还没有数据';
-      document.getElementById('misses').innerHTML = (misses.items || []).map(item => {
-        const href = adminBase + 'api/admin/misses/' + encodeURIComponent(item.deviceId) + '/' + encodeURIComponent(item.name) + '?token=' + encodeURIComponent(token);
-        const preview = String(item.name || '').endsWith('.png')
-          ? '<div><a href="' + href + '" target="_blank"><img src="' + href + '" style="max-width:480px;border:1px solid #2c343c"></a></div>'
-          : '<div><a href="' + href + '" target="_blank">打开文本</a></div>';
-        return '<h3>' + (item.deviceId || '') + ' · ' + (item.name || '') + '</h3>' + preview;
-      }).join('') || '还没有数据';
-    }
-  </script>
-</body>
-</html>`;
+function adminContentType(file) {
+  if (file.endsWith('.html')) return 'text/html; charset=utf-8';
+  if (file.endsWith('.js')) return 'text/javascript; charset=utf-8';
+  if (file.endsWith('.css')) return 'text/css; charset=utf-8';
+  if (file.endsWith('.svg')) return 'image/svg+xml';
+  if (file.endsWith('.png')) return 'image/png';
+  return 'application/octet-stream';
+}
+
+function serveAdminFile(res, relativePath) {
+  const safeRelative = String(relativePath || 'index.html').replace(/\\/g, '/');
+  if (!safeRelative || safeRelative.includes('..')) {
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+  const file = path.resolve(ADMIN_DIR, safeRelative);
+  const root = path.resolve(ADMIN_DIR);
+  if (file !== root && !file.startsWith(root + path.sep)) {
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    return sendJson(res, 404, { error: 'not_found' });
+  }
+  return send(res, 200, fs.readFileSync(file), {
+    'Content-Type': adminContentType(file),
+    'Cache-Control': 'no-store',
+  });
 }
 
 async function handle(req, res) {
@@ -481,7 +454,17 @@ async function handle(req, res) {
   }
 
   if (req.method === 'GET' && pathname === '/admin') {
-    return send(res, 200, adminPage(), { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(302, { Location: 'admin/', 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+
+  if (req.method === 'GET' && (pathname === '/admin/' || pathname === '/admin/index.html')) {
+    return serveAdminFile(res, 'index.html');
+  }
+
+  if (req.method === 'GET' && pathname.startsWith('/admin/')) {
+    return serveAdminFile(res, pathname.slice('/admin/'.length));
   }
 
   if (req.method === 'GET' && pathname === '/learned') {

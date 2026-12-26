@@ -328,3 +328,45 @@ fn live_reveal_reads_correct_option_despite_score_flash() {
         assert_eq!(scan_reveal_choice(&frame).as_deref(), Some(choice), "{name}");
     }
 }
+
+#[test]
+fn live_1080p_selected_option_is_detected() {
+    let selected = load_bgr(&sample_path(&project_root(), "quiz_live_selected.png")).unwrap();
+    let hit = recognize(&selected, &[]).unwrap();
+    eprintln!("selected clicks={:?} options={:?}", hit.clicks, hit.options);
+    let unselected = load_bgr(&sample_path(&project_root(), "quiz_live_unselected.png")).unwrap();
+    let idle = recognize(&unselected, &[]).unwrap();
+    eprintln!("unselected clicks={:?} options={:?}", idle.clicks, idle.options);
+    assert_eq!(idle.clicks.len(), 4, "{:?}", idle.clicks);
+    assert!(
+        option_selected(&selected, idle.clicks[1].0, idle.clicks[1].1),
+        "selected B at answering click {:?}",
+        idle.clicks
+    );
+    for index in [0usize, 2, 3] {
+        let (x, y) = idle.clicks[index];
+        assert!(!option_selected(&selected, x, y), "option {index} should stay idle on selected frame {:?}", idle.clicks);
+        assert!(!option_selected(&unselected, x, y), "option {index} should be idle {:?}", idle.clicks);
+    }
+    assert!(
+        !option_selected(&unselected, idle.clicks[1].0, idle.clicks[1].1),
+        "B should be idle before selection {:?}",
+        idle.clicks
+    );
+}
+
+#[test]
+fn live_reputation_options_keep_second_line() {
+    let frame = load_bgr(&sample_path(&project_root(), "quiz_reputation_reveal.png")).unwrap();
+    let bank = vec![QuizItem {
+        id: 294,
+        version: "cn".into(),
+        question: "当蓝鹰阵营的声望达到“崇拜Ⅳ”时，会解锁以下哪种效果？".into(),
+        answer: "所有上阵部队移动速度提升5%".into(),
+    }];
+    let hit = recognize(&frame, &bank).unwrap();
+    eprintln!("reputation q={} choice={:?} options={:?}", hit.ocr_question, hit.choice, hit.options);
+    assert!(hit.options.iter().any(|option| option.contains("2.5")), "{:?}", hit.options);
+    assert!(hit.options.iter().any(|option| option.contains("移动") && option.contains("5%")), "{:?}", hit.options);
+    assert_eq!(hit.choice.as_deref(), Some("D"), "{:?}", hit.options);
+}
