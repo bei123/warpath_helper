@@ -12,6 +12,7 @@ struct Engine {
 }
 
 static ENGINE: OnceLock<Mutex<Engine>> = OnceLock::new();
+static INIT_LOCK: Mutex<()> = Mutex::new(());
 
 fn ort_err<T, E: std::fmt::Display>(result: Result<T, E>) -> Result<T> {
     result.map_err(|e| anyhow::anyhow!("{e}"))
@@ -50,10 +51,20 @@ fn load_engine() -> Result<Engine> {
 
 fn engine() -> Result<std::sync::MutexGuard<'static, Engine>> {
     if ENGINE.get().is_none() {
-        let loaded = load_engine()?;
-        let _ = ENGINE.set(Mutex::new(loaded));
+        let _init = INIT_LOCK
+            .lock()
+            .map_err(|_| anyhow::anyhow!("OCR init lock poisoned"))?;
+        if ENGINE.get().is_none() {
+            ENGINE
+                .set(Mutex::new(load_engine()?))
+                .map_err(|_| anyhow::anyhow!("OCR engine already initialized"))?;
+        }
     }
-    ENGINE.get().unwrap().lock().map_err(|_| anyhow::anyhow!("OCR lock poisoned"))
+    ENGINE
+        .get()
+        .ok_or_else(|| anyhow::anyhow!("OCR engine missing"))?
+        .lock()
+        .map_err(|_| anyhow::anyhow!("OCR lock poisoned"))
 }
 
 fn resize_rec(crop: &Bgr) -> (usize, Vec<f32>) {
