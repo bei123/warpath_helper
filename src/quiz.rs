@@ -10,7 +10,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const BANK_URL: &str = "https://i.dmzgame.com/warpath/wiki/json/db-dati.json";
-const LEARNED_URL: &str = "https://warpath-quiz-bank.zhibei66.workers.dev/learned";
+const LEARNED_URLS: &[&str] = &[
+    "https://relay.2000gallery.art/warpath/learned",
+    "https://warpath-quiz-bank.zhibei66.workers.dev/learned",
+];
 const LEARNED_TOKEN: &str = "a5cc88b80592ec1739dc074a956288f20734160c94a666f8f772094d5ea52edb";
 
 #[derive(Clone, Debug)]
@@ -573,8 +576,20 @@ fn fetch_learned() -> Result<Vec<QuizItem>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
         let client = http_client(8)?;
-        let bytes = client.get(LEARNED_URL).send().await?.error_for_status()?.bytes().await?;
-        parse_bank_items(&bytes, true).context("共享题库不是有效 JSON")
+        let mut last_err = None;
+        for url in LEARNED_URLS {
+            match client.get(*url).send().await {
+                Ok(response) => match response.error_for_status() {
+                    Ok(ok) => {
+                        let bytes = ok.bytes().await?;
+                        return parse_bank_items(&bytes, true).context("共享题库不是有效 JSON");
+                    }
+                    Err(err) => last_err = Some(err.into()),
+                },
+                Err(err) => last_err = Some(err.into()),
+            }
+        }
+        Err(last_err.unwrap_or_else(|| anyhow::anyhow!("共享题库地址为空")))
     })
 }
 
@@ -591,14 +606,23 @@ fn upload_learned(question: &str, answer: &str) {
         let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
         runtime.block_on(async {
             let client = http_client(8)?;
-            client
-                .post(LEARNED_URL)
-                .bearer_auth(LEARNED_TOKEN)
-                .json(&json!({ "question": question, "answer": answer }))
-                .send()
-                .await?
-                .error_for_status()?;
-            Ok(())
+            let mut last_err = None;
+            for url in LEARNED_URLS {
+                match client
+                    .post(*url)
+                    .bearer_auth(LEARNED_TOKEN)
+                    .json(&json!({ "question": question, "answer": answer }))
+                    .send()
+                    .await
+                {
+                    Ok(response) => match response.error_for_status() {
+                        Ok(_) => return Ok(()),
+                        Err(err) => last_err = Some(err.into()),
+                    },
+                    Err(err) => last_err = Some(err.into()),
+                }
+            }
+            Err(last_err.unwrap_or_else(|| anyhow::anyhow!("共享题库地址为空")))
         })
     })();
     match result {
@@ -2189,6 +2213,12 @@ mod tests {
         assert_eq!(bank[1].answer, "珀西");
         assert_eq!(bank[2].answer, "脱离战斗后自动恢复耐久");
         assert!(bank.iter().any(|item| item.question.contains("不能通过军官任务") && item.answer == "提灯天使"));
+    }
+
+    #[test]
+    fn learned_urls_prefer_relay() {
+        assert_eq!(LEARNED_URLS[0], "https://relay.2000gallery.art/warpath/learned");
+        assert_eq!(LEARNED_URLS[1], "https://warpath-quiz-bank.zhibei66.workers.dev/learned");
     }
 
     #[test]

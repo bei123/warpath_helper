@@ -17,7 +17,10 @@ const _green = Color(0xFF6FBF8A);
 const _red = Color(0xFFD36B5A);
 
 const _bankUrl = 'https://i.dmzgame.com/warpath/wiki/json/db-dati.json';
-const _learnedUrl = 'https://warpath-quiz-bank.zhibei66.workers.dev/learned';
+const _learnedUrls = [
+  'https://relay.2000gallery.art/warpath/learned',
+  'https://warpath-quiz-bank.zhibei66.workers.dev/learned',
+];
 
 class QuizPage extends StatefulWidget {
   const QuizPage({super.key, required this.launch});
@@ -154,17 +157,22 @@ class _QuizPageState extends State<QuizPage> {
   }
 
   Future<List<_QuizItem>> _downloadLearned() async {
-    final client = HttpClient();
-    try {
-      final request = await client.getUrl(Uri.parse(_learnedUrl)).timeout(const Duration(seconds: 8));
-      final response = await request.close().timeout(const Duration(seconds: 8));
-      final body = await response.transform(utf8.decoder).join();
-      return _decode(body);
-    } catch (_) {
-      return [];
-    } finally {
-      client.close(force: true);
+    for (final url in _learnedUrls) {
+      final client = HttpClient();
+      try {
+        final request = await client.getUrl(Uri.parse(url)).timeout(const Duration(seconds: 8));
+        final response = await request.close().timeout(const Duration(seconds: 8));
+        if (response.statusCode != 200) continue;
+        final body = await response.transform(utf8.decoder).join();
+        final items = _decode(body);
+        if (items.isNotEmpty) return items;
+      } catch (_) {
+        continue;
+      } finally {
+        client.close(force: true);
+      }
     }
+    return [];
   }
 
   List<_QuizItem> _mergeLearned(List<_QuizItem> bank, List<_QuizItem> learned) {

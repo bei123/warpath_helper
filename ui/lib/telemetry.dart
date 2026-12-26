@@ -22,8 +22,10 @@ class AppLog {
 Timer? _logTimer;
 bool _telemetryStarted = false;
 
+bool get _inFlutterTest => Platform.environment.containsKey('FLUTTER_TEST');
+
 Future<void> startTelemetry() async {
-  if (_telemetryStarted) return;
+  if (_telemetryStarted || _inFlutterTest) return;
   _telemetryStarted = true;
   AppLog.add('助手启动 ${currentAppVersion()}');
   await reportDevice();

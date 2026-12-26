@@ -7,6 +7,22 @@ const http = require('http');
 const path = require('path');
 const { pipeline } = require('stream/promises');
 
+const OUTBOUND_PROXY = String(process.env.WARPATH_HTTP_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '').trim();
+if (OUTBOUND_PROXY && process.env.NODE_USE_ENV_PROXY !== '1') {
+  const { spawnSync } = require('child_process');
+  const result = spawnSync(process.execPath, process.argv.slice(1), {
+    stdio: 'inherit',
+    env: {
+      ...process.env,
+      HTTP_PROXY: process.env.HTTP_PROXY || OUTBOUND_PROXY,
+      HTTPS_PROXY: process.env.HTTPS_PROXY || OUTBOUND_PROXY,
+      NO_PROXY: process.env.NO_PROXY || '127.0.0.1,localhost',
+      NODE_USE_ENV_PROXY: '1',
+    },
+  });
+  process.exit(result.status ?? 1);
+}
+
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT || 8787);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
@@ -14,11 +30,34 @@ const UPDATE_DIR = path.resolve(process.env.UPDATE_DIR || path.join(DATA_DIR, 'u
 const DEVICE_DIR = path.join(DATA_DIR, 'devices');
 const LOG_DIR = path.join(DATA_DIR, 'logs');
 const MISS_DIR = path.join(DATA_DIR, 'misses');
+const LEARNED_FILE = path.join(DATA_DIR, 'learned.json');
 const GITHUB_REPO = process.env.GITHUB_REPO || 'bei123/warpath_helper';
 const SYNC_SECONDS = Number(process.env.SYNC_SECONDS || 300);
+const LEARNED_SYNC_SECONDS = Number(process.env.LEARNED_SYNC_SECONDS || 300);
 const MAX_BODY = 1024 * 1024;
 const MAX_MISS_BODY = 8 * 1024 * 1024;
+const MAX_LEARNED_BODY = 4096;
+const MAX_LEARNED_ITEMS = 2000;
+const MAX_LEARNED_WRITES_PER_MINUTE = 40;
 const TOKEN_FILE = path.join(DATA_DIR, 'admin_token.txt');
+const CLOUDFLARE_LEARNED_URL = 'https://warpath-quiz-bank.zhibei66.workers.dev/learned';
+const LEARNED_TOKEN = (process.env.LEARNED_TOKEN || 'a5cc88b80592ec1739dc074a956288f20734160c94a666f8f772094d5ea52edb').trim();
+const LEARNED_SEED = [
+  ['蓝鹰阵营榴弹炮对工事伤害倍率是多少？', '300%'],
+  ['赤熊阵营火箭炮对工事伤害倍率是多少？', '350%'],
+  ['战斗机的干扰能力会影响轰炸机的：', '轰炸伤害'],
+  ['一天最多可以进行多少次战役快速补给？', '9'],
+  ['升级研究所建筑最多可以提升多少研究速度？', '30%'],
+  ['联盟军演的一场战斗持续多长时间?', '15分钟'],
+  ['联盟军演活动期间，可以通过哪种方式获得军演捐献道具?', '消耗体力'],
+  ['辖区事务每周哪一天的所有阶段均为“部队培养”？', '星期四'],
+  ['雷达任务存储数量未达上限时，系统每隔多久补充一批任务？', '6小时'],
+  ['已经完成但尚未领取奖励的雷达任务，会怎样处理?', '被新出现的任务替换'],
+  ['获取雷达任务时，未加入联盟的指挥官无法刷出哪种任务?', '战斗演练'],
+  ['联盟军演战斗开始后，共有多少个军演建筑可以进攻?', '4个'],
+  ['雷达达到多少级后，会解锁批量领取和一键完成功能?', '8级'],
+];
+const learnedWrites = [];
 
 function ensureDir(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -43,6 +82,7 @@ ensureDir(DEVICE_DIR);
 ensureDir(LOG_DIR);
 ensureDir(MISS_DIR);
 const ADMIN_TOKEN = readAdminToken();
+let learnedBank = loadLearnedBank();
 
 function send(res, status, body, headers = {}) {
   const payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
@@ -177,6 +217,142 @@ function readBody(req, limit = MAX_BODY) {
   });
 }
 
+function isLobbyText(text) {
+  return ['深夜已至', '报名人数', '积分进度', '参与联盟答', '联盟积分奖励', '个人积分进度'].some((needle) => text.includes(needle));
+}
+
+function parseLearnedItem(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const question = String(payload.question || '').trim();
+  const answer = String(payload.answer || '').trim();
+  if (question.length < 6 || question.length > 180 || answer.length < 1 || answer.length > 80) return null;
+  if (isLobbyText(question) || isLobbyText(answer)) return null;
+  return { question, answer };
+}
+
+function publicLearnedItems(items) {
+  return items.map((item) => ({
+    id: item.id,
+    version: 'learned',
+    question: item.question,
+    answer: item.answer,
+  }));
+}
+
+function loadLearnedBank() {
+  if (fs.existsSync(LEARNED_FILE)) {
+    try {
+      const rows = JSON.parse(fs.readFileSync(LEARNED_FILE, 'utf8'));
+      if (Array.isArray(rows)) {
+        return rows
+          .map((row, index) => {
+            const parsed = parseLearnedItem(row);
+            if (!parsed) return null;
+            return {
+              id: Number(row.id) || index + 1,
+              question: parsed.question,
+              answer: parsed.answer,
+              updatedAt: Number(row.updatedAt) || Date.now(),
+            };
+          })
+          .filter(Boolean);
+      }
+    } catch {
+      // Fall through to the seed bank.
+    }
+  }
+  const now = Date.now();
+  return LEARNED_SEED.map(([question, answer], index) => ({
+    id: index + 1,
+    question,
+    answer,
+    updatedAt: now,
+  }));
+}
+
+function saveLearnedBank() {
+  fs.writeFileSync(LEARNED_FILE, JSON.stringify(learnedBank, null, 2));
+}
+
+function nextLearnedId() {
+  return learnedBank.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
+}
+
+function upsertLearned(question, answer, { persist = true } = {}) {
+  const now = Date.now();
+  const existing = learnedBank.find((item) => item.question === question);
+  if (existing) {
+    const updated = existing.answer !== answer;
+    if (updated) {
+      existing.answer = answer;
+      existing.updatedAt = now;
+    }
+    if (persist) saveLearnedBank();
+    return { count: learnedBank.length, updated };
+  }
+  if (learnedBank.length >= MAX_LEARNED_ITEMS) {
+    const err = new Error('bank_full');
+    err.status = 507;
+    throw err;
+  }
+  learnedBank.push({
+    id: nextLearnedId(),
+    question,
+    answer,
+    updatedAt: now,
+  });
+  if (persist) saveLearnedBank();
+  return { count: learnedBank.length, updated: true };
+}
+
+function learnedWriteAllowed() {
+  const now = Date.now();
+  while (learnedWrites.length && learnedWrites[0] < now - 60_000) learnedWrites.shift();
+  if (learnedWrites.length >= MAX_LEARNED_WRITES_PER_MINUTE) return false;
+  learnedWrites.push(now);
+  return true;
+}
+
+function learnedAuthorized(req) {
+  const header = String(req.headers.authorization || '');
+  const bearer = header.replace(/^Bearer\s+/i, '').trim();
+  return Boolean(LEARNED_TOKEN) && bearer === LEARNED_TOKEN;
+}
+
+async function syncLearnedFromCloudflare() {
+  const response = await fetch(CLOUDFLARE_LEARNED_URL, {
+    headers: { 'User-Agent': 'warpath_helper' },
+  });
+  if (!response.ok) throw new Error(`Cloudflare learned failed ${response.status}`);
+  const rows = await response.json();
+  if (!Array.isArray(rows)) throw new Error('Cloudflare learned is not an array');
+  let added = 0;
+  for (const row of rows) {
+    const parsed = parseLearnedItem(row);
+    if (!parsed) continue;
+    if (learnedBank.some((item) => item.question === parsed.question)) continue;
+    upsertLearned(parsed.question, parsed.answer, { persist: false });
+    added += 1;
+  }
+  if (added > 0 || !fs.existsSync(LEARNED_FILE)) saveLearnedBank();
+  if (added > 0) console.log(`Learned bank synced ${added} new items from Cloudflare`);
+}
+
+async function forwardLearnedToCloudflare(question, answer) {
+  const response = await fetch(CLOUDFLARE_LEARNED_URL, {
+    method: 'POST',
+    headers: {
+      'User-Agent': 'warpath_helper',
+      Authorization: `Bearer ${LEARNED_TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ question, answer }),
+  });
+  if (!response.ok) {
+    throw new Error(`Cloudflare learned upload failed ${response.status}`);
+  }
+}
+
 function missFileName(value) {
   const name = path.basename(String(value || '').trim());
   return /^(miss|learned)_[0-9_]+\.(png|txt)$/i.test(name) ? name : '';
@@ -308,6 +484,38 @@ async function handle(req, res) {
     return send(res, 200, adminPage(), { 'Content-Type': 'text/html; charset=utf-8' });
   }
 
+  if (req.method === 'GET' && pathname === '/learned') {
+    return send(res, 200, JSON.stringify(publicLearnedItems(learnedBank)), {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'public, max-age=15',
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/learned') {
+    if (!learnedAuthorized(req)) return sendJson(res, 401, { error: 'unauthorized' });
+    if (!learnedWriteAllowed()) return sendJson(res, 429, { error: 'rate_limited' });
+    let payload;
+    try {
+      payload = JSON.parse((await readBody(req, MAX_LEARNED_BODY)).toString('utf8'));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'invalid_json';
+      return sendJson(res, message === 'payload_too_large' ? 413 : 400, { error: message });
+    }
+    const parsed = parseLearnedItem(payload);
+    if (!parsed) return sendJson(res, 400, { error: 'invalid_item' });
+    try {
+      const result = upsertLearned(parsed.question, parsed.answer);
+      forwardLearnedToCloudflare(parsed.question, parsed.answer).catch((err) => {
+        console.log(`Cloudflare learned forward skipped: ${err instanceof Error ? err.message : err}`);
+      });
+      return sendJson(res, 200, { ok: true, ...result });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'upsert_failed';
+      const status = err && err.status ? err.status : 500;
+      return sendJson(res, status, { error: message });
+    }
+  }
+
   if (req.method === 'GET' && pathname === '/api/admin/devices') {
     if (!authorized(req, url)) return sendJson(res, 401, { error: 'unauthorized' });
     return sendJson(res, 200, { items: listJsonFiles(DEVICE_DIR) });
@@ -411,6 +619,12 @@ async function main() {
   } catch (err) {
     console.log(`GitHub sync skipped: ${err instanceof Error ? err.message : err}`);
   }
+  try {
+    await syncLearnedFromCloudflare();
+  } catch (err) {
+    if (!fs.existsSync(LEARNED_FILE)) saveLearnedBank();
+    console.log(`Learned bank sync skipped: ${err instanceof Error ? err.message : err}`);
+  }
   if (!fs.existsSync(path.join(UPDATE_DIR, 'latest.json'))) {
     console.log(`No latest.json in ${UPDATE_DIR}. Waiting for GitHub sync or a local package.`);
   }
@@ -420,6 +634,13 @@ async function main() {
         console.log(`GitHub sync skipped: ${err instanceof Error ? err.message : err}`);
       });
     }, SYNC_SECONDS * 1000);
+  }
+  if (LEARNED_SYNC_SECONDS > 0) {
+    setInterval(() => {
+      syncLearnedFromCloudflare().catch((err) => {
+        console.log(`Learned bank sync skipped: ${err instanceof Error ? err.message : err}`);
+      });
+    }, LEARNED_SYNC_SECONDS * 1000);
   }
 
   http.createServer((req, res) => {
@@ -431,6 +652,13 @@ async function main() {
     console.log(`Serving updates from ${UPDATE_DIR} on http://0.0.0.0:${PORT}`);
     console.log(`Admin page: http://0.0.0.0:${PORT}/admin`);
     console.log(`Admin token file: ${TOKEN_FILE}`);
+    const proxy = process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '';
+    if (proxy) {
+      console.log(`Outbound proxy: ${proxy}`);
+      if (process.env.NODE_USE_ENV_PROXY !== '1') {
+        console.log('NODE_USE_ENV_PROXY is not 1, GitHub and Cloudflare requests may ignore the proxy');
+      }
+    }
   });
 }
 

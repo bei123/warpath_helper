@@ -25,9 +25,9 @@ if (-not $Iscc) {
 }
 
 $Version = $env:APP_VERSION
-if (-not $Version) { $Version = "1.2.5" }
+if (-not $Version) { $Version = "1.2.6" }
 $Version = ($Version -replace '[^0-9A-Za-z._-]', '')
-if (-not $Version) { $Version = "1.2.5" }
+if (-not $Version) { $Version = "1.2.6" }
 
 $Model = Join-Path $Root "models\PP-OCRv6_rec_small.onnx"
 $Dict = Join-Path $Root "assets\ppocrv6_dict.txt"
@@ -45,7 +45,7 @@ Pop-Location
 
 Write-Host "Building Flutter UI..."
 Push-Location (Join-Path $Root "ui")
-& $Flutter build windows --build-name=$Version --build-number=7
+& $Flutter build windows --build-name=$Version --build-number=8
 if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 Pop-Location
 

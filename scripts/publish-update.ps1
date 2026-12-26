@@ -5,7 +5,7 @@
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 if (-not $Version) {
-    if ($env:APP_VERSION) { $Version = $env:APP_VERSION } else { $Version = "1.2.5" }
+    if ($env:APP_VERSION) { $Version = $env:APP_VERSION } else { $Version = "1.2.6" }
 }
 $Setup = Join-Path $Root "dist\warpath_helper-Setup-$Version.exe"
 if (-not (Test-Path $Setup)) { throw "installer not found: $Setup" }

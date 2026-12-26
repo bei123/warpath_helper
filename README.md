@@ -42,7 +42,7 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、
 
 如果识别到题目但题库里搜不到，会立刻把当前画面存到 `quiz_misses\`，并附上识别出的题目和选项。题目还在淡入、休息提示或报名页时不会记未命中。倒计时结束后正确答案只会闪一下，助手会立刻抓住绿色「正确」选项，用揭晓前缓存的选项文字写入本地题库；只有题目足够接近时才会更新已有条目，下次就能直接匹配。
 
-题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。揭晓后记下的新题会写进本地题库，并自动上传到共享题库。其他设备打开助手或开始抢答时会自动合并这些新题。点「更新题库」会重新下载官方题库，同时保留已经学会的题目。识别时请让竞答界面留在游戏窗口里。点击时助手会切到游戏窗口。
+题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。揭晓后记下的新题会写进本地题库，并自动上传到共享题库。共享题库优先使用 `https://relay.2000gallery.art/warpath/learned`，连不上时再改用 Cloudflare。其他设备打开助手或开始抢答时会自动合并这些新题。点「更新题库」会重新下载官方题库，同时保留已经学会的题目。识别时请让竞答界面留在游戏窗口里。点击时助手会切到游戏窗口。
 
 ### 蛋糕冲分
 
@@ -65,7 +65,7 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、
 安装包：
 
 ```text
-dist\warpath_helper-Setup-1.2.5.exe
+dist\warpath_helper-Setup-1.2.6.exe
 ```
 
 或直接运行发行目录：
@@ -123,12 +123,12 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 脚本会编译后端和界面，生成：
 
 - `dist\warpath_helper\`
-- `dist\warpath_helper-Setup-1.2.5.exe`
-- `dist\warpath_helper-1.2.5-windows-x64.zip`
+- `dist\warpath_helper-Setup-1.2.6.exe`
+- `dist\warpath_helper-1.2.6-windows-x64.zip`
 
 没有安装 Inno Setup 6 时仍会生成发行目录和 zip。
 
-可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.5"`。
+可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.6"`。
 
 应用内可点「检查更新」。助手会优先查看 `https://relay.2000gallery.art/warpath`，再查看 `update_source.txt` 里的额外地址、公开仓库的 GitHub Release 和 Cloudflare 备用包，并安装较新的版本。同一版本时使用 relay 上的安装包。`update_source.txt` 一行一个额外地址。GitHub 可直接下载安装包；GitHub 访问失败时改用 Cloudflare。Cloudflare 备用包可用下面的脚本发布：
 
@@ -158,9 +158,9 @@ PORT=8787 ./start.sh
 powershell -ExecutionPolicy Bypass -File .\scripts\publish-local-update.ps1
 ```
 
-默认监听 `8787` 端口。用户电脑要能访问这个地址，例如同一局域网的 `http://192.168.1.10:8787`，或你自己的国内服务器域名。已经装好的旧版本不会读取新的更新逻辑，需要先手动安装一次 1.2.5。
+默认监听 `8787` 端口。用户电脑要能访问这个地址，例如同一局域网的 `http://192.168.1.10:8787`，或你自己的国内服务器域名。已经装好的旧版本不会读取新的更新逻辑，需要先手动安装一次 1.2.6。
 
-当前这台服务器上的更新服务监听 `8788`。局域网可写 `http://192.168.0.74:8788`。公网默认使用 `https://relay.2000gallery.art/warpath`。站点根路径仍由原来的 relay 服务使用。
+当前这台服务器上的更新服务监听 `8788`。局域网可写 `http://192.168.0.74:8788`。公网默认使用 `https://relay.2000gallery.art/warpath`。站点根路径仍由原来的 relay 服务使用。服务器访问 GitHub 和 Cloudflare 时走代理 `http://192.168.0.51:7897`。
 
 管理页在 `http://服务器:8787/admin`。通过反代时打开 `https://relay.2000gallery.art/warpath/admin`。首次启动会在 `server/data/admin_token.txt` 生成管理口令，也可用环境变量 `ADMIN_TOKEN` 指定。设备信息保存在 `server/data/devices\`，运行日志保存在 `server/data/logs\`，未命中截图保存在 `server/data/misses\`。
 

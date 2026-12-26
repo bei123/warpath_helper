@@ -11,7 +11,7 @@ if (-not $Version) {
     } elseif ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match "^v(.+)$") {
         $Version = $Matches[1]
     } else {
-        $Version = "1.2.5"
+        $Version = "1.2.6"
     }
 }
 $env:APP_VERSION = $Version

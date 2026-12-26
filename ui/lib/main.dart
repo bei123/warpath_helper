@@ -126,8 +126,10 @@ class _HomeShellState extends State<HomeShell> {
   void initState() {
     super.initState();
     _launch = BackendRunner.locate();
-    unawaited(startTelemetry());
-    unawaited(_checkUpdate(silent: true));
+    if (!Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(startTelemetry());
+      unawaited(_checkUpdate(silent: true));
+    }
   }
 
   @override
