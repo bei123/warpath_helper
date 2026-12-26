@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 const githubLatestUrl = 'https://api.github.com/repos/bei123/warpath_helper/releases/latest';
 const cloudflareLatestUrl = 'https://warpath-quiz-bank.zhibei66.workers.dev/app/latest';
 const cloudflareChunkUrl = 'https://warpath-quiz-bank.zhibei66.workers.dev/app/setup';
+const preferredUpdateUrl = 'https://relay.2000gallery.art/warpath';
 
 class AppUpdate {
   AppUpdate({
@@ -79,6 +80,8 @@ List<String> localUpdateSources() {
       if (!urls.contains(url)) urls.add(url);
     }
   }
+
+  add(preferredUpdateUrl);
 
   final env = Platform.environment['WARPATH_UPDATE_URL'];
   if (env != null) add(env);

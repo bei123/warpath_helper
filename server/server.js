@@ -210,6 +210,19 @@ function authorized(req, url) {
   return bearer === ADMIN_TOKEN || query === ADMIN_TOKEN;
 }
 
+function requestUrl(req) {
+  let raw = String(req.url || '/');
+  const queryAt = raw.indexOf('?');
+  let pathname = queryAt >= 0 ? raw.slice(0, queryAt) : raw;
+  const query = queryAt >= 0 ? raw.slice(queryAt) : '';
+  pathname = pathname.replace(/\/{2,}/g, '/');
+  if (!pathname.startsWith('/')) pathname = `/${pathname}`;
+  if (pathname === '/warpath' || pathname.startsWith('/warpath/')) {
+    pathname = pathname.slice('/warpath'.length) || '/';
+  }
+  return new URL(pathname + query, `http://${req.headers.host || 'localhost'}`);
+}
+
 function listJsonFiles(dir) {
   if (!fs.existsSync(dir)) return [];
   return fs.readdirSync(dir)
@@ -252,12 +265,13 @@ function adminPage() {
   <h2>未命中截图</h2>
   <div id="misses">还没有数据</div>
   <script>
+    const adminBase = location.pathname.replace(/\/admin\/?$/, '/');
     async function loadAll() {
       const token = document.getElementById('token').value.trim();
       const headers = { Authorization: 'Bearer ' + token };
-      const devices = await fetch('/api/admin/devices', { headers }).then(r => r.json());
-      const logs = await fetch('/api/admin/logs', { headers }).then(r => r.json());
-      const misses = await fetch('/api/admin/misses', { headers }).then(r => r.json());
+      const devices = await fetch(adminBase + 'api/admin/devices', { headers }).then(r => r.json());
+      const logs = await fetch(adminBase + 'api/admin/logs', { headers }).then(r => r.json());
+      const misses = await fetch(adminBase + 'api/admin/misses', { headers }).then(r => r.json());
       if (devices.error) { document.getElementById('devices').textContent = devices.error; return; }
       document.getElementById('devices').innerHTML = '<table><tr><th>设备</th><th>版本</th><th>主机</th><th>系统</th><th>CPU</th><th>更新时间</th></tr>' +
         (devices.items || []).map(item => '<tr><td>' + (item.deviceId || '') + '</td><td>' + (item.appVersion || '') + '</td><td>' +
@@ -268,7 +282,7 @@ function adminPage() {
         '<h3>' + (item.deviceId || '') + ' · ' + (item.updatedAt || '') + '</h3><pre>' +
         String(item.text || '').replace(/[&<>]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[ch])) + '</pre>').join('') || '还没有数据';
       document.getElementById('misses').innerHTML = (misses.items || []).map(item => {
-        const href = '/api/admin/misses/' + encodeURIComponent(item.deviceId) + '/' + encodeURIComponent(item.name) + '?token=' + encodeURIComponent(token);
+        const href = adminBase + 'api/admin/misses/' + encodeURIComponent(item.deviceId) + '/' + encodeURIComponent(item.name) + '?token=' + encodeURIComponent(token);
         const preview = String(item.name || '').endsWith('.png')
           ? '<div><a href="' + href + '" target="_blank"><img src="' + href + '" style="max-width:480px;border:1px solid #2c343c"></a></div>'
           : '<div><a href="' + href + '" target="_blank">打开文本</a></div>';
@@ -281,7 +295,7 @@ function adminPage() {
 }
 
 async function handle(req, res) {
-  const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+  const url = requestUrl(req);
   const pathname = decodeURIComponent(url.pathname);
 
   if (req.method === 'GET' && (pathname === '/' || pathname === '/latest.json')) {

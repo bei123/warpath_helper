@@ -65,7 +65,7 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、
 安装包：
 
 ```text
-dist\warpath_helper-Setup-1.2.4.exe
+dist\warpath_helper-Setup-1.2.5.exe
 ```
 
 或直接运行发行目录：
@@ -123,20 +123,20 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 脚本会编译后端和界面，生成：
 
 - `dist\warpath_helper\`
-- `dist\warpath_helper-Setup-1.2.4.exe`
-- `dist\warpath_helper-1.2.4-windows-x64.zip`
+- `dist\warpath_helper-Setup-1.2.5.exe`
+- `dist\warpath_helper-1.2.5-windows-x64.zip`
 
 没有安装 Inno Setup 6 时仍会生成发行目录和 zip。
 
-可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.4"`。
+可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.5"`。
 
-应用内可点「检查更新」。助手会同时查看自建更新源、公开仓库的 GitHub Release 和 Cloudflare 备用包，并安装较新的版本。自建地址写在安装目录的 `update_source.txt`，一行一个。GitHub 可直接下载安装包；GitHub 访问失败时改用 Cloudflare。Cloudflare 备用包可用下面的脚本发布：
+应用内可点「检查更新」。助手会优先查看 `https://relay.2000gallery.art/warpath`，再查看 `update_source.txt` 里的额外地址、公开仓库的 GitHub Release 和 Cloudflare 备用包，并安装较新的版本。同一版本时使用 relay 上的安装包。`update_source.txt` 一行一个额外地址。GitHub 可直接下载安装包；GitHub 访问失败时改用 Cloudflare。Cloudflare 备用包可用下面的脚本发布：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\publish-update.ps1
 ```
 
-自建更新源改成 Node 服务，可直接部署到 Linux。启动后会自动从公开仓库的 GitHub Release 拉取安装包，默认每 5 分钟检查一次。GitHub 版本不高于本地时，会继续使用当前包。配置了自建地址的 1.2.4 客户端还会向该服务上报设备硬件信息、运行日志和 `quiz_misses` 截图。
+自建更新源改成 Node 服务，可直接部署到 Linux。启动后会自动从公开仓库的 GitHub Release 拉取安装包，默认每 5 分钟检查一次。GitHub 版本不高于本地时，会继续使用当前包。1.2.5 起客户端默认向 `https://relay.2000gallery.art/warpath` 上报设备硬件信息、运行日志和 `quiz_misses` 截图。
 
 Windows 本机：
 
@@ -158,9 +158,11 @@ PORT=8787 ./start.sh
 powershell -ExecutionPolicy Bypass -File .\scripts\publish-local-update.ps1
 ```
 
-默认监听 `8787` 端口。用户电脑要能访问这个地址，例如同一局域网的 `http://192.168.1.10:8787`，或你自己的国内服务器域名。把该地址写入用户安装目录的 `update_source.txt` 后，即使连不上 GitHub 和 Cloudflare，也可以检查并下载更新。已经装好的旧版本不会读取这个文件，需要先手动安装一次 1.2.4。
+默认监听 `8787` 端口。用户电脑要能访问这个地址，例如同一局域网的 `http://192.168.1.10:8787`，或你自己的国内服务器域名。已经装好的旧版本不会读取新的更新逻辑，需要先手动安装一次 1.2.5。
 
-管理页在 `http://服务器:8787/admin`。首次启动会在 `server/data/admin_token.txt` 生成管理口令，也可用环境变量 `ADMIN_TOKEN` 指定。设备信息保存在 `server/data/devices\`，运行日志保存在 `server/data/logs\`，未命中截图保存在 `server/data/misses\`。
+当前这台服务器上的更新服务监听 `8788`。局域网可写 `http://192.168.0.74:8788`。公网默认使用 `https://relay.2000gallery.art/warpath`。站点根路径仍由原来的 relay 服务使用。
+
+管理页在 `http://服务器:8787/admin`。通过反代时打开 `https://relay.2000gallery.art/warpath/admin`。首次启动会在 `server/data/admin_token.txt` 生成管理口令，也可用环境变量 `ADMIN_TOKEN` 指定。设备信息保存在 `server/data/devices\`，运行日志保存在 `server/data/logs\`，未命中截图保存在 `server/data/misses\`。
 
 ## GitHub Actions
 

@@ -1,4 +1,6 @@
-# 自建更新地址，一行一个。助手会读取安装目录中的本文件。
-# 把可访问的地址写成下面这样，并去掉行首的 #：
+# 自建更新地址，一行一个。助手会优先使用内置地址 https://relay.2000gallery.art/warpath
+# 如需额外地址，去掉行首的 #：
+https://relay.2000gallery.art/warpath
+# http://192.168.0.74:8788
 # http://192.168.1.10:8787
 # https://update.example.com/warpath

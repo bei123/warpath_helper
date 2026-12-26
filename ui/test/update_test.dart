@@ -22,4 +22,9 @@ void main() {
     expect(newerUpdate(newer, older)?.version, '1.2.2');
     expect(newerUpdate(null, older)?.version, '1.2.1');
   });
+
+  test('preferred update source is relay.2000gallery.art', () {
+    expect(preferredUpdateUrl, 'https://relay.2000gallery.art/warpath');
+    expect(localUpdateSources().first, preferredUpdateUrl);
+  });
 }
