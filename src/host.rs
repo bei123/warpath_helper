@@ -20,13 +20,13 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT,
-    SendInput, mouse_event,
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+    MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput, mouse_event,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetClientRect, GetClipCursor, GetCursorPos, GetForegroundWindow, GetWindowTextW,
-    GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOW, SetCursorPos, SetForegroundWindow, SetProcessDPIAware,
-    ShowWindow,
+    BringWindowToTop, GetClientRect, GetClipCursor, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW,
+    GetWindowThreadProcessId, IsIconic, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    SW_RESTORE, SW_SHOW, SetCursorPos, SetForegroundWindow, SetProcessDPIAware, ShowWindow,
 };
 
 pub struct Host {
@@ -127,6 +127,14 @@ impl Host {
         if let Some(bg) = &self.background {
             self.check()?;
             return bg.latest();
+        }
+        self.capture()
+    }
+
+    pub fn capture_timeout(&self, timeout_ms: u64) -> Result<Bgr> {
+        if let Some(bg) = &self.background {
+            self.check()?;
+            return bg.frame_timeout(Duration::from_millis(timeout_ms.max(1)));
         }
         self.capture()
     }
@@ -250,26 +258,52 @@ impl Host {
         if !(0 <= x && x < bounds[2] && 0 <= y && y < bounds[3]) {
             bail!("目标超出窗口 {:?}", (x, y));
         }
-        set_cursor_pos(bounds[0] + x, bounds[1] + y)?;
-        send_mouse(MOUSEEVENTF_MOVE)?;
+        let screen_x = bounds[0] + x;
+        let screen_y = bounds[1] + y;
+        set_cursor_pos(screen_x, screen_y)?;
+        send_mouse_at(screen_x, screen_y, MOUSEEVENTF_MOVE)?;
         std::thread::sleep(Duration::from_millis(40));
         self.check()?;
-        send_mouse(MOUSEEVENTF_LEFTDOWN)?;
+        let mut actual = POINT::default();
+        unsafe { GetCursorPos(&mut actual)? };
+        if (actual.x - screen_x).abs().max((actual.y - screen_y).abs()) > 3 {
+            set_cursor_pos(screen_x, screen_y)?;
+            send_mouse_at(screen_x, screen_y, MOUSEEVENTF_MOVE)?;
+            std::thread::sleep(Duration::from_millis(20));
+            unsafe { GetCursorPos(&mut actual)? };
+            if (actual.x - screen_x).abs().max((actual.y - screen_y).abs()) > 3 {
+                bail!("鼠标定位失败，目标屏幕坐标 {:?}，实际 {:?}", (screen_x, screen_y), (actual.x, actual.y));
+            }
+        }
+        send_mouse_at(screen_x, screen_y, MOUSEEVENTF_LEFTDOWN)?;
         std::thread::sleep(Duration::from_millis(hold_ms));
-        send_mouse(MOUSEEVENTF_LEFTUP)?;
+        send_mouse_at(screen_x, screen_y, MOUSEEVENTF_LEFTUP)?;
         Ok(())
     }
 }
 
-fn send_mouse(flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS) -> Result<()> {
+fn send_mouse_at(
+    x: i32,
+    y: i32,
+    flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS,
+) -> Result<()> {
+    let (dx, dy) = unsafe {
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN).max(1);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN).max(1);
+        let dx = ((x - vx) as i64 * 65535 / (vw as i64 - 1).max(1)) as i32;
+        let dy = ((y - vy) as i64 * 65535 / (vh as i64 - 1).max(1)) as i32;
+        (dx, dy)
+    };
     let input = INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx: 0,
-                dy: 0,
+                dx,
+                dy,
                 mouseData: 0,
-                dwFlags: flags,
+                dwFlags: flags | MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK,
                 time: 0,
                 dwExtraInfo: 0,
             },

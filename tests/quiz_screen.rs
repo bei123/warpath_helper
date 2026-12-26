@@ -338,6 +338,16 @@ fn live_1080p_selected_option_is_detected() {
     let idle = recognize(&unselected, &[]).unwrap();
     eprintln!("unselected clicks={:?} options={:?}", idle.clicks, idle.options);
     assert_eq!(idle.clicks.len(), 4, "{:?}", idle.clicks);
+    let centers = [(930, 755), (1386, 755), (930, 860), (1420, 860)];
+    for (index, (cx, cy)) in centers.iter().enumerate() {
+        let (x, y) = idle.clicks[index];
+        assert!(
+            (x - cx).abs() <= 70 && (y - cy).abs() <= 24,
+            "option {index} click {:?} should land near card center {:?}",
+            idle.clicks[index],
+            (cx, cy)
+        );
+    }
     assert!(
         option_selected(&selected, idle.clicks[1].0, idle.clicks[1].1),
         "selected B at answering click {:?}",

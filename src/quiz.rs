@@ -86,7 +86,7 @@ pub fn run(args: QuizArgs) -> Result<()> {
         let hit = recognize(&frame, &bank)?;
         record_miss(&frame, &hit);
         if hit.revealed && !hit.answer.is_empty() {
-            remember_answer(&mut bank, &hit.ocr_question, &hit.answer);
+            remember_answer(&mut bank, &hit.ocr_question, &hit.answer, false);
             finish_miss(&frame, &hit);
         }
         report(&hit);
@@ -126,7 +126,7 @@ pub fn run(args: QuizArgs) -> Result<()> {
                         if let Some(hit) = reveal_hit(cache.as_ref(), &choice) {
                             if hit.ocr_question != learned && usable_answer(&hit.answer) {
                                 learned = hit.ocr_question.clone();
-                                remember_answer(&mut bank, &hit.ocr_question, &hit.answer);
+                                remember_answer(&mut bank, &hit.ocr_question, &hit.answer, true);
                                 finish_miss(&frame, &hit);
                                 report(&hit);
                                 crate::logln!("揭晓记录用时 {} ms", started.elapsed().as_millis());
@@ -183,7 +183,7 @@ pub fn run(args: QuizArgs) -> Result<()> {
                         if ready && hit.revealed && usable_answer(&hit.answer) && hit.ocr_question != learned {
                             learned = hit.ocr_question.clone();
                             let answer = reveal_answer(cache.as_ref(), &hit);
-                            remember_answer(&mut bank, &hit.ocr_question, &answer);
+                            remember_answer(&mut bank, &hit.ocr_question, &answer, true);
                             finish_miss(&frame, &hit);
                         }
                         if ready && key != previous && question_formed(&hit.ocr_question) {
@@ -267,8 +267,9 @@ fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool> {
         crate::logln!("没有找到选项 {choice} 的点击位置");
         return Ok(false);
     };
-    let bounds_w = host.bounds[2].max(1);
-    let bounds_h = host.bounds[3].max(1);
+    let live = host.geometry().unwrap_or(host.bounds);
+    let bounds_w = live[2].max(1);
+    let bounds_h = live[3].max(1);
     let click_x = x * bounds_w / frame.width.max(1) as i32;
     let click_y = y * bounds_h / frame.height.max(1) as i32;
     let selected_now = |shot: &Bgr| {
@@ -282,23 +283,38 @@ fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool> {
     }
     host::activate_window(host.hwnd)?;
     for attempt in 1..=3 {
-        if let Ok(before) = host.capture() {
-            if selected_now(&before) {
-                crate::logln!("已点击选项 {choice}");
-                return Ok(true);
+        if attempt > 1 {
+            if let Ok(before) = host.capture_latest() {
+                if selected_now(&before) {
+                    crate::logln!("已点击选项 {choice}");
+                    return Ok(true);
+                }
             }
         }
         host.click_client_fast(click_x, click_y)?;
-        std::thread::sleep(std::time::Duration::from_millis(90));
-        if let Ok(after) = host.capture() {
-            if selected_now(&after) {
-                crate::logln!("已点击选项 {choice}");
-                return Ok(true);
-            }
+        if wait_option_selected(host, &selected_now) {
+            crate::logln!("已点击选项 {choice}");
+            return Ok(true);
         }
         crate::logln!("选项 {choice} 尚未选中，重试 {attempt}");
     }
     Ok(false)
+}
+
+fn wait_option_selected(host: &Host, selected_now: &impl Fn(&Bgr) -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_millis(320);
+    loop {
+        let remain = deadline.saturating_duration_since(Instant::now());
+        if remain.is_zero() {
+            return false;
+        }
+        let slice = remain.min(Duration::from_millis(40)).as_millis().max(1) as u64;
+        if let Ok(after) = host.capture_timeout(slice) {
+            if selected_now(&after) {
+                return true;
+            }
+        }
+    }
 }
 
 pub fn option_selected(frame: &Bgr, x: i32, y: i32) -> bool {
@@ -456,7 +472,7 @@ fn finish_miss(frame: &Bgr, hit: &QuizHit) {
     crate::logln!("已记录揭晓答案：{}（选项 {}）", hit.answer, hit.choice.as_deref().unwrap_or("?"));
 }
 
-fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
+fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str, upload_async: bool) {
     let answer = clean_answer(answer);
     if !question_formed(question) || !usable_answer(&answer) {
         return;
@@ -469,7 +485,7 @@ fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
             bank[index].answer = answer.clone();
             bank[index].version = "learned".into();
             write_bank(bank);
-            upload_learned(question, &answer);
+            upload_learned(question, &answer, upload_async);
             crate::logln!("已用揭晓答案更新题库");
             return;
         }
@@ -482,7 +498,7 @@ fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
         answer: answer.clone(),
     });
     write_bank(bank);
-    upload_learned(question, &answer);
+    upload_learned(question, &answer, upload_async);
     crate::logln!("已把揭晓答案写入题库");
 }
 
@@ -642,7 +658,7 @@ fn fetch_learned() -> Result<Vec<QuizItem>> {
     })
 }
 
-fn upload_learned(question: &str, answer: &str) {
+fn upload_learned(question: &str, answer: &str, upload_async: bool) {
     if cfg!(test) {
         return;
     }
@@ -651,32 +667,39 @@ fn upload_learned(question: &str, answer: &str) {
     if question.is_empty() || answer.is_empty() {
         return;
     }
-    let result = (|| -> Result<()> {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-        runtime.block_on(async {
-            let client = http_client(8)?;
-            let mut last_err = None;
-            for url in LEARNED_URLS {
-                match client
-                    .post(*url)
-                    .bearer_auth(LEARNED_TOKEN)
-                    .json(&json!({ "question": question, "answer": answer }))
-                    .send()
-                    .await
-                {
-                    Ok(response) => match response.error_for_status() {
-                        Ok(_) => return Ok(()),
+    let job = move || {
+        let result = (|| -> Result<()> {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+            runtime.block_on(async {
+                let client = http_client(8)?;
+                let mut last_err = None;
+                for url in LEARNED_URLS {
+                    match client
+                        .post(*url)
+                        .bearer_auth(LEARNED_TOKEN)
+                        .json(&json!({ "question": question, "answer": answer }))
+                        .send()
+                        .await
+                    {
+                        Ok(response) => match response.error_for_status() {
+                            Ok(_) => return Ok(()),
+                            Err(err) => last_err = Some(err.into()),
+                        },
                         Err(err) => last_err = Some(err.into()),
-                    },
-                    Err(err) => last_err = Some(err.into()),
+                    }
                 }
-            }
-            Err(last_err.unwrap_or_else(|| anyhow::anyhow!("共享题库地址为空")))
-        })
-    })();
-    match result {
-        Ok(()) => crate::logln!("已上传共享题库"),
-        Err(err) => crate::logln!("共享题库上传失败：{err}"),
+                Err(last_err.unwrap_or_else(|| anyhow::anyhow!("共享题库地址为空")))
+            })
+        })();
+        match result {
+            Ok(()) => crate::logln!("已上传共享题库"),
+            Err(err) => crate::logln!("共享题库上传失败：{err}"),
+        }
+    };
+    if upload_async {
+        std::thread::spawn(job);
+    } else {
+        job();
     }
 }
 
@@ -1544,16 +1567,89 @@ fn align_option_rows(row_a: &Band, row_b: &Band) -> (Band, Band) {
 fn split_row(frame: &Bgr, band: &Band) -> Result<(Vec<String>, Vec<(i32, i32)>)> {
     let mid = row_mid(frame, band);
     let y = ((band.y0 + band.y1) / 2) as i32;
+    let left_fallback = (((band.x0 + mid) / 2) as i32, y);
+    let right_fallback = (((mid + band.x1) / 2) as i32, y);
     Ok((
         vec![
             read_option(frame, band.x0, band.y0, mid, band.y1)?,
             read_option(frame, mid, band.y0, band.x1 + 1, band.y1)?,
         ],
         vec![
-            (((band.x0 + mid) / 2) as i32, y),
-            (((mid + band.x1) / 2) as i32, y),
+            option_card_click(frame, band.x0, mid, band.y0, band.y1, left_fallback),
+            option_card_click(frame, mid, band.x1 + 1, band.y0, band.y1, right_fallback),
         ],
     ))
+}
+
+fn option_card_click(
+    frame: &Bgr,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+    fallback: (i32, i32),
+) -> (i32, i32) {
+    let y_mid = ((y0 + y1) / 2).min(frame.height.saturating_sub(1));
+    let x0 = x0.min(frame.width);
+    let x1 = x1.min(frame.width);
+    if y1 <= y0 || x1 <= x0 + 24 {
+        return fallback;
+    }
+    let min_width = (frame.width * 8 / 100).max(40);
+    let max_gap = (frame.width * 2 / 100).max(18);
+    let mut best = (0usize, 0usize, 0usize);
+    for dy in [0isize, -4, 4, -8, 8] {
+        let y = y_mid.saturating_add_signed(dy).min(frame.height.saturating_sub(1));
+        if y < y0 || y >= y1 {
+            continue;
+        }
+        let found = card_run(frame, x0, x1, y, max_gap);
+        if found.2 > best.2 {
+            best = found;
+        }
+    }
+    if best.2 < min_width {
+        return fallback;
+    }
+    (((best.0 + best.1) / 2) as i32, y_mid as i32)
+}
+
+fn card_run(frame: &Bgr, x0: usize, x1: usize, y: usize, max_gap: usize) -> (usize, usize, usize) {
+    let mut best = (0usize, 0usize, 0usize);
+    let mut run_start: Option<usize> = None;
+    let mut gap = 0usize;
+    let mut last_card = x0;
+    for x in x0..x1 {
+        if card_fill(frame.pixel(x, y)) {
+            if run_start.is_none() {
+                run_start = Some(x);
+            }
+            last_card = x;
+            gap = 0;
+        } else if run_start.is_some() {
+            gap += 1;
+            if gap > max_gap {
+                let start = run_start.take().unwrap();
+                let width = last_card.saturating_sub(start) + 1;
+                if width > best.2 {
+                    best = (start, last_card, width);
+                }
+                gap = 0;
+            }
+        }
+    }
+    if let Some(start) = run_start {
+        let width = last_card.saturating_sub(start) + 1;
+        if width > best.2 {
+            best = (start, last_card, width);
+        }
+    }
+    best
+}
+
+fn card_fill(pixel: [u8; 3]) -> bool {
+    let [b, g, r] = pixel;
+    g >= 88 && r >= 50 && b >= 68 && g.saturating_add(16) >= r && g.saturating_add(10) >= b && r < 160
 }
 
 fn row_mid(frame: &Bgr, band: &Band) -> usize {
@@ -2295,9 +2391,9 @@ mod tests {
     fn learned_answer_updates_similar_question() {
         let mut bank = sample_bank();
         let question = bank[0].question.clone();
-        remember_answer(&mut bank, &question, "1938年");
+        remember_answer(&mut bank, &question, "1938年", false);
         assert_eq!(bank[0].answer, "1938年");
-        remember_answer(&mut bank, "这是一道题库里没有的新题目内容", "新答案");
+        remember_answer(&mut bank, "这是一道题库里没有的新题目内容", "新答案", false);
         assert!(bank.iter().any(|item| item.answer == "新答案"));
     }
 
@@ -2323,8 +2419,8 @@ mod tests {
                 answer: "脱离战斗后自动恢复耐久".into(),
             },
         ];
-        remember_answer(&mut bank, "赤熊中坦相较于其他阵营中坦的特点是：", "脱离战斗后自动恢复耐久");
-        remember_answer(&mut bank, "以下军官中，哪位的雕像不能通过军官任务获得?", "提灯天使");
+        remember_answer(&mut bank, "赤熊中坦相较于其他阵营中坦的特点是：", "脱离战斗后自动恢复耐久", false);
+        remember_answer(&mut bank, "以下军官中，哪位的雕像不能通过军官任务获得?", "提灯天使", false);
         assert_eq!(bank[0].answer, "对建筑与工事造成的伤害更高");
         assert_eq!(bank[1].answer, "珀西");
         assert_eq!(bank[2].answer, "脱离战斗后自动恢复耐久");
@@ -2410,9 +2506,9 @@ mod tests {
             question: "世界上第一款喷气式战斗机是：".into(),
             answer: "Me262".into(),
         }];
-        remember_answer(&mut bank, "世界上第一款喷气式战斗机是：", "Me262TTR");
-        remember_answer(&mut bank, "当总指挥部达到多少级时，空投间隔时间变为240秒？", "X");
-        remember_answer(&mut bank, "当前报名人数：1", "i");
+        remember_answer(&mut bank, "世界上第一款喷气式战斗机是：", "Me262TTR", false);
+        remember_answer(&mut bank, "当总指挥部达到多少级时，空投间隔时间变为240秒？", "X", false);
+        remember_answer(&mut bank, "当前报名人数：1", "i", false);
         assert_eq!(bank.len(), 1);
         assert_eq!(bank[0].answer, "Me262");
         let mut ammo = vec![QuizItem {
@@ -2421,7 +2517,7 @@ mod tests {
             question: "关于弹药，以下描述不准确的是？".into(),
             answer: "弹药可以用于陆军兵卡的改造".into(),
         }];
-        remember_answer(&mut ammo, "关于弹药，以下描述不准确的是？", "弹药可以用于陆军TR");
+        remember_answer(&mut ammo, "关于弹药，以下描述不准确的是？", "弹药可以用于陆军TR", false);
         assert_eq!(ammo[0].answer, "弹药可以用于陆军兵卡的改造");
         let mut ratio = vec![QuizItem {
             id: 194,
@@ -2429,7 +2525,7 @@ mod tests {
             question: "蓝鹰阵营榴弹炮对工事伤害倍率是多少？".into(),
             answer: "3".into(),
         }];
-        remember_answer(&mut ratio, "蓝鹰阵营榴弹炮对工事伤害倍率是多少?", "300%");
+        remember_answer(&mut ratio, "蓝鹰阵营榴弹炮对工事伤害倍率是多少?", "300%", false);
         assert_eq!(ratio[0].answer, "300%");
     }
 

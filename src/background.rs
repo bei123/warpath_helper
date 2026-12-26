@@ -276,6 +276,10 @@ impl BackgroundWindow {
     }
 
     pub fn frame(&self) -> Result<Bgr> {
+        self.frame_timeout(Duration::from_millis(400))
+    }
+
+    pub fn frame_timeout(&self, timeout: Duration) -> Result<Bgr> {
         self.validate()?;
         let image = if self.control.is_none() {
             self.printed()?
@@ -286,13 +290,13 @@ impl BackgroundWindow {
                     bail!("没有收到新的游戏帧");
                 }
                 if let Some((stamp, frame)) = self.last.lock().unwrap().clone() {
-                    if stamp >= start || start.elapsed() > Duration::from_millis(400) {
+                    if stamp >= start || start.elapsed() > timeout {
                         break self.crop(&frame)?;
                     }
                 } else if start.elapsed() > Duration::from_secs(3) {
                     bail!("没有收到新的游戏帧");
                 }
-                std::thread::sleep(Duration::from_millis(10));
+                std::thread::sleep(Duration::from_millis(8));
             }
         };
         self.checked(image)
