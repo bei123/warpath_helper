@@ -19,7 +19,10 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, mouse_event};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT,
+    SendInput, mouse_event,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, GetClientRect, GetClipCursor, GetCursorPos, GetForegroundWindow, GetWindowTextW,
     GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOW, SetCursorPos, SetForegroundWindow, SetProcessDPIAware,
@@ -238,7 +241,7 @@ impl Host {
     }
 
     pub fn click_client_fast(&self, x: i32, y: i32) -> Result<()> {
-        self.click_client_hold(x, y, 35)
+        self.click_client_hold(x, y, 70)
     }
 
     fn click_client_hold(&self, x: i32, y: i32, hold_ms: u64) -> Result<()> {
@@ -248,12 +251,35 @@ impl Host {
             bail!("目标超出窗口 {:?}", (x, y));
         }
         set_cursor_pos(bounds[0] + x, bounds[1] + y)?;
+        send_mouse(MOUSEEVENTF_MOVE)?;
+        std::thread::sleep(Duration::from_millis(40));
         self.check()?;
-        unsafe { mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0) };
+        send_mouse(MOUSEEVENTF_LEFTDOWN)?;
         std::thread::sleep(Duration::from_millis(hold_ms));
-        unsafe { mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0) };
+        send_mouse(MOUSEEVENTF_LEFTUP)?;
         Ok(())
     }
+}
+
+fn send_mouse(flags: windows::Win32::UI::Input::KeyboardAndMouse::MOUSE_EVENT_FLAGS) -> Result<()> {
+    let input = INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                dx: 0,
+                dy: 0,
+                mouseData: 0,
+                dwFlags: flags,
+                time: 0,
+                dwExtraInfo: 0,
+            },
+        },
+    };
+    let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
+    if sent == 0 {
+        bail!("SendInput 失败");
+    }
+    Ok(())
 }
 
 fn channel_stddev(im: &Bgr) -> f32 {

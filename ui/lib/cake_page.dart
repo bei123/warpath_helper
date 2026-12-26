@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'backend.dart';
+import 'telemetry.dart';
 
 const _panel = Color(0xFF181C20);
 const _panelRaised = Color(0xFF20262C);
@@ -151,6 +152,7 @@ class _CakePageState extends State<CakePage> {
   }
 
   void _onLine(String line) {
+    AppLog.add(line);
     final text = line.trim();
     if (text.startsWith('CAKE_REGION ')) {
       final parts = text.substring(12).split(RegExp(r'\s+'));

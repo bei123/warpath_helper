@@ -88,6 +88,8 @@ struct Args {
     quiz_search: Option<String>,
     #[arg(long, help = "重新下载联盟竞答题库")]
     quiz_update: bool,
+    #[arg(long, help = "同步共享竞答题库")]
+    quiz_sync: bool,
     #[arg(long, help = "识别蛋糕区域")]
     cake: bool,
     #[arg(long, help = "持续识别蛋糕，直到停止")]
@@ -120,7 +122,7 @@ fn main() {
 
 fn run() -> Result<()> {
     let args = Args::parse();
-    if args.quiz || args.quiz_loop || args.quiz_image.is_some() || args.quiz_search.is_some() || args.quiz_update {
+    if args.quiz || args.quiz_loop || args.quiz_image.is_some() || args.quiz_search.is_some() || args.quiz_update || args.quiz_sync {
         return quiz::run(QuizArgs {
             once: args.quiz && !args.quiz_loop,
             watch: args.quiz_loop,

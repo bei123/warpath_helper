@@ -1,0 +1,13 @@
+{
+  "name": "warpath-quiz-bank",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "types": "wrangler types"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.177.0"
+  }
+}

@@ -9,6 +9,8 @@ import 'backend.dart';
 import 'data_page.dart';
 import 'cake_page.dart';
 import 'quiz_page.dart';
+import 'telemetry.dart';
+import 'update.dart';
 
 const _bg = Color(0xFF101214);
 const _panel = Color(0xFF181C20);
@@ -116,11 +118,110 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
   BackendLaunch? _launch;
+  String _version = currentAppVersion();
+  bool _checkingUpdate = false;
+  bool _updating = false;
 
   @override
   void initState() {
     super.initState();
     _launch = BackendRunner.locate();
+    unawaited(startTelemetry());
+    unawaited(_checkUpdate(silent: true));
+  }
+
+  @override
+  void dispose() {
+    stopTelemetry();
+    super.dispose();
+  }
+
+  Future<void> _checkUpdate({required bool silent}) async {
+    if (_checkingUpdate || _updating) return;
+    setState(() => _checkingUpdate = true);
+    try {
+      final result = await checkAppUpdate();
+      if (!mounted) return;
+      setState(() => _version = result.current);
+      if (silent && result.current == '0.0.0') {
+        return;
+      }
+      if (!result.available || result.latest == null) {
+        if (!silent) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(result.latest == null ? '暂时无法检查更新' : '当前已是最新版本 ${result.current}')),
+          );
+        }
+        return;
+      }
+      final latest = result.latest!;
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: _panel,
+          title: Text('发现新版本 ${latest.version}'),
+          content: Text(latest.notes.isEmpty ? '当前版本 ${result.current}，是否现在更新？' : latest.notes),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('稍后')),
+            TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('立即更新')),
+          ],
+        ),
+      );
+      if (go == true && mounted) {
+        await _installUpdate(latest);
+      }
+    } catch (_) {
+      if (!silent && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('检查更新失败')));
+      }
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  Future<void> _installUpdate(AppUpdate latest) async {
+    setState(() => _updating = true);
+    var progress = 0.0;
+    StateSetter? setDialogState;
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setState) {
+            setDialogState = setState;
+            return AlertDialog(
+              backgroundColor: _panel,
+              title: Text('正在更新到 ${latest.version}'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LinearProgressIndicator(value: progress <= 0 ? null : progress, color: _gold),
+                  const SizedBox(height: 12),
+                  Text('${(progress * 100).clamp(0, 100).toStringAsFixed(0)}%', style: const TextStyle(color: _muted)),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    ));
+    try {
+      final setup = await downloadAppUpdate(latest, (value) {
+        progress = value;
+        setDialogState?.call(() {});
+      });
+      await launchAppUpdate(setup);
+      exit(0);
+    } catch (err) {
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('更新失败：$err')));
+      }
+    } finally {
+      if (mounted) setState(() => _updating = false);
+    }
   }
 
   @override
@@ -134,13 +235,29 @@ class _HomeShellState extends State<HomeShell> {
             children: [
               Row(
                 children: [
-                  _TabButton(label: '往死里刷！！', selected: _tab == 0, onTap: () => setState(() => _tab = 0)),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _TabButton(label: '往死里刷！！', selected: _tab == 0, onTap: () => setState(() => _tab = 0)),
+                          const SizedBox(width: 8),
+                          _TabButton(label: '数据分析', selected: _tab == 1, onTap: () => setState(() => _tab = 1)),
+                          const SizedBox(width: 8),
+                          _TabButton(label: '联盟竞答', selected: _tab == 2, onTap: () => setState(() => _tab = 2)),
+                          const SizedBox(width: 8),
+                          _TabButton(label: '蛋糕冲分', selected: _tab == 3, onTap: () => setState(() => _tab = 3)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text('版本 $_version', style: const TextStyle(color: _muted, fontSize: 12.5)),
                   const SizedBox(width: 8),
-                  _TabButton(label: '数据分析', selected: _tab == 1, onTap: () => setState(() => _tab = 1)),
-                  const SizedBox(width: 8),
-                  _TabButton(label: '联盟竞答', selected: _tab == 2, onTap: () => setState(() => _tab = 2)),
-                  const SizedBox(width: 8),
-                  _TabButton(label: '蛋糕冲分', selected: _tab == 3, onTap: () => setState(() => _tab = 3)),
+                  TextButton(
+                    onPressed: _checkingUpdate || _updating ? null : () => _checkUpdate(silent: false),
+                    child: Text(_checkingUpdate ? '检查中' : '检查更新'),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),
@@ -278,6 +395,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
   }
 
   void _append(String line) {
+    AppLog.add(line);
     if (!mounted) {
       return;
     }

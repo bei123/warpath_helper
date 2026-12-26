@@ -1,0 +1,39 @@
+{
+  "name": "warpath-quiz-bank",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-26",
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "QUIZ_BANK",
+        "class_name": "QuizBank"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["QuizBank"]
+    }
+  ],
+  "kv_namespaces": [
+    {
+      "binding": "APP_UPDATES",
+      "id": "d9293e63644b4722a33eec0c0c54df10"
+    }
+  ],
+  "secrets": {
+    "required": ["UPLOAD_TOKEN"]
+  }
+}

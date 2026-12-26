@@ -18,6 +18,7 @@ void main() {
     expect(find.text('数据分析'), findsOneWidget);
     expect(find.text('联盟竞答'), findsOneWidget);
     expect(find.text('蛋糕冲分'), findsOneWidget);
+    expect(find.textContaining('检查'), findsOneWidget);
 
     await tester.tap(find.text('数据分析'));
     await tester.pumpAndSettle();

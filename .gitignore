@@ -11,6 +11,16 @@
 /quiz_misses/
 /learned/
 
+# Update / telemetry server
+/server/data/
+
+# Cloudflare Worker
+/.wrangler/
+/workers/quiz-bank/node_modules/
+/workers/quiz-bank/.wrangler/
+/workers/quiz-bank/.dev.vars
+/workers/quiz-bank/.dev.vars.*
+
 # Local editor / OS
 .idea/
 .vscode/

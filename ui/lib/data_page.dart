@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'backend.dart';
+import 'telemetry.dart';
 
 const _panel = Color(0xFF181C20);
 const _panelRaised = Color(0xFF20262C);
@@ -115,6 +116,7 @@ class _DataPageState extends State<DataPage> {
   }
 
   void _append(String line) {
+    AppLog.add(line);
     if (!mounted) return;
     setState(() {
       _logs.add(line);

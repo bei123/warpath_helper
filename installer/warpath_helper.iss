@@ -1,6 +1,6 @@
 ﻿#define MyAppName "战火勋章助手"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.2.4"
 #endif
 #define MyAppPublisher "warpath"
 #define MyAppExeName "warpath_helper_ui.exe"
@@ -36,8 +36,12 @@ Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加选项:"; Flags: checkedonce
 
 [Files]
-Source: "..\dist\warpath_helper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "learned\*,quiz_misses\*"
+Source: "..\dist\warpath_helper\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "learned\*,quiz_misses\*,quiz_bank.json,cake_config.json,cake_templates\*,update_source.txt,device_id.txt"
 Source: "..\dist\warpath_helper\learned\*"; DestDir: "{app}\learned"; Flags: ignoreversion recursesubdirs createallsubdirs onlyifdoesntexist skipifsourcedoesntexist
+Source: "..\dist\warpath_helper\quiz_bank.json"; DestDir: "{app}"; Flags: ignoreversion onlyifdoesntexist skipifsourcedoesntexist
+Source: "..\dist\warpath_helper\cake_config.json"; DestDir: "{app}"; Flags: ignoreversion onlyifdoesntexist skipifsourcedoesntexist
+Source: "..\dist\warpath_helper\cake_templates\*"; DestDir: "{app}\cake_templates"; Flags: ignoreversion recursesubdirs createallsubdirs onlyifdoesntexist skipifsourcedoesntexist
+Source: "..\dist\warpath_helper\update_source.txt"; DestDir: "{app}"; Flags: ignoreversion onlyifdoesntexist skipifsourcedoesntexist
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"
@@ -45,4 +49,4 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 Name: "{group}\卸载{#MyAppName}"; Filename: "{uninstallexe}"
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "启动{#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "启动{#MyAppName}"; Verb: runas; Flags: nowait postinstall skipifsilent shellexec

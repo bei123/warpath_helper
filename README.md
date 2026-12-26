@@ -42,7 +42,7 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、
 
 如果识别到题目但题库里搜不到，会立刻把当前画面存到 `quiz_misses\`，并附上识别出的题目和选项。题目还在淡入、休息提示或报名页时不会记未命中。倒计时结束后正确答案只会闪一下，助手会立刻抓住绿色「正确」选项，用揭晓前缓存的选项文字写入本地题库；只有题目足够接近时才会更新已有条目，下次就能直接匹配。
 
-题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。识别时请让竞答界面留在游戏窗口里。点击时助手会切到游戏窗口。
+题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。揭晓后记下的新题会写进本地题库，并自动上传到共享题库。其他设备打开助手或开始抢答时会自动合并这些新题。点「更新题库」会重新下载官方题库，同时保留已经学会的题目。识别时请让竞答界面留在游戏窗口里。点击时助手会切到游戏窗口。
 
 ### 蛋糕冲分
 
@@ -65,7 +65,7 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、
 安装包：
 
 ```text
-dist\warpath_helper-Setup-1.0.0.exe
+dist\warpath_helper-Setup-1.2.4.exe
 ```
 
 或直接运行发行目录：
@@ -123,12 +123,44 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 脚本会编译后端和界面，生成：
 
 - `dist\warpath_helper\`
-- `dist\warpath_helper-Setup-1.0.0.exe`
-- `dist\warpath_helper-1.0.0-windows-x64.zip`
+- `dist\warpath_helper-Setup-1.2.4.exe`
+- `dist\warpath_helper-1.2.4-windows-x64.zip`
 
 没有安装 Inno Setup 6 时仍会生成发行目录和 zip。
 
-可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.0.1"`。
+可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.4"`。
+
+应用内可点「检查更新」。助手会同时查看自建更新源、公开仓库的 GitHub Release 和 Cloudflare 备用包，并安装较新的版本。自建地址写在安装目录的 `update_source.txt`，一行一个。GitHub 可直接下载安装包；GitHub 访问失败时改用 Cloudflare。Cloudflare 备用包可用下面的脚本发布：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\publish-update.ps1
+```
+
+自建更新源改成 Node 服务，可直接部署到 Linux。启动后会自动从公开仓库的 GitHub Release 拉取安装包，默认每 5 分钟检查一次。GitHub 版本不高于本地时，会继续使用当前包。配置了自建地址的 1.2.4 客户端还会向该服务上报设备硬件信息、运行日志和 `quiz_misses` 截图。
+
+Windows 本机：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\serve-update.ps1
+```
+
+Linux 服务器：
+
+```bash
+cd server
+chmod +x start.sh
+PORT=8787 ./start.sh
+```
+
+如果这台机器暂时访问不了 GitHub，仍可手动把本地安装包放进更新目录：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\publish-local-update.ps1
+```
+
+默认监听 `8787` 端口。用户电脑要能访问这个地址，例如同一局域网的 `http://192.168.1.10:8787`，或你自己的国内服务器域名。把该地址写入用户安装目录的 `update_source.txt` 后，即使连不上 GitHub 和 Cloudflare，也可以检查并下载更新。已经装好的旧版本不会读取这个文件，需要先手动安装一次 1.2.4。
+
+管理页在 `http://服务器:8787/admin`。首次启动会在 `server/data/admin_token.txt` 生成管理口令，也可用环境变量 `ADMIN_TOKEN` 指定。设备信息保存在 `server/data/devices\`，运行日志保存在 `server/data/logs\`，未命中截图保存在 `server/data/misses\`。
 
 ## GitHub Actions
 
@@ -168,6 +200,12 @@ git push origin v1.0.0
 
 # 搜索竞答题库
 .\target\release\warpath_helper.exe --quiz-search 卢沟桥
+
+# 同步共享竞答题库
+.\target\release\warpath_helper.exe --quiz-sync
+
+# 重新下载联盟竞答题库
+.\target\release\warpath_helper.exe --quiz-update
 
 # 识别当前游戏画面里的竞答
 .\target\release\warpath_helper.exe --quiz

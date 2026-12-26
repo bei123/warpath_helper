@@ -1,6 +1,6 @@
 use warpath_helper::frame::load_bgr;
 use warpath_helper::paths::{project_root, sample_path};
-use warpath_helper::quiz::{QuizItem, recognize, scan_reveal_choice};
+use warpath_helper::quiz::{QuizItem, option_selected, recognize, scan_reveal_choice};
 
 #[test]
 fn screenshot_reads_airborne_question() {
@@ -24,6 +24,8 @@ fn screenshot_reads_airborne_question() {
     assert_eq!(hit.clicks.len(), 4, "{:?}", hit.clicks);
     let (x, y) = hit.clicks[2];
     assert!((380..560).contains(&x) && (450..520).contains(&y), "C click {:?}", hit.clicks[2]);
+    assert!(option_selected(&frame, x, y), "selected C {:?}", hit.clicks[2]);
+    assert!(!option_selected(&frame, hit.clicks[0].0, hit.clicks[0].1), "A should not look selected");
 }
 
 #[test]
@@ -285,5 +287,44 @@ fn screenshot_reads_latest_live_misses() {
         eprintln!("fade q={} opts={:?}", hit.ocr_question, hit.options);
         assert!(hit.answer.is_empty(), "{}", hit.ocr_question);
         assert!(!hit.ocr_question.contains("贫铀") && !hit.ocr_question.contains("坦克"), "{}", hit.ocr_question);
+    }
+}
+
+#[test]
+fn live_selected_highlight_is_not_treated_as_reveal() {
+    let misses = project_root().join("dist/warpath_helper/quiz_misses");
+    for name in [
+        "learned_20261227_003626_377.png",
+        "learned_20261227_003950_557.png",
+        "learned_20261227_004115_334.png",
+        "miss_20261227_003623_110.png",
+        "miss_20261227_003947_215.png",
+    ] {
+        let path = misses.join(name);
+        if !path.exists() {
+            continue;
+        }
+        let frame = load_bgr(&path).unwrap();
+        assert_eq!(scan_reveal_choice(&frame), None, "{name}");
+    }
+}
+
+#[test]
+fn live_reveal_reads_correct_option_despite_score_flash() {
+    let misses = project_root().join("dist/warpath_helper/quiz_misses");
+    let cases = [
+        ("learned_20261227_003836_544.png", "C"),
+        ("learned_20261227_004109_897.png", "D"),
+        ("learned_20261227_003622_039.png", "B"),
+        ("learned_20261227_003944_525.png", "C"),
+        ("learned_20261227_003654_453.png", "A"),
+    ];
+    for (name, choice) in cases {
+        let path = misses.join(name);
+        if !path.exists() {
+            continue;
+        }
+        let frame = load_bgr(&path).unwrap();
+        assert_eq!(scan_reveal_choice(&frame).as_deref(), Some(choice), "{name}");
     }
 }

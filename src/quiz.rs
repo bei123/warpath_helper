@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const BANK_URL: &str = "https://i.dmzgame.com/warpath/wiki/json/db-dati.json";
+const LEARNED_URL: &str = "https://warpath-quiz-bank.zhibei66.workers.dev/learned";
+const LEARNED_TOKEN: &str = "a5cc88b80592ec1739dc074a956288f20734160c94a666f8f772094d5ea52edb";
 
 #[derive(Clone, Debug)]
 pub struct QuizItem {
@@ -267,9 +269,53 @@ fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool> {
     let click_x = x * bounds_w / frame.width.max(1) as i32;
     let click_y = y * bounds_h / frame.height.max(1) as i32;
     host::activate_window(host.hwnd)?;
-    host.click_client_fast(click_x, click_y)?;
-    crate::logln!("已点击选项 {choice}");
-    Ok(true)
+    for attempt in 1..=3 {
+        host.click_client_fast(click_x, click_y)?;
+        std::thread::sleep(std::time::Duration::from_millis(90));
+        if let Ok(after) = host.capture_latest() {
+            let check_x = x * after.width.max(1) as i32 / frame.width.max(1) as i32;
+            let check_y = y * after.height.max(1) as i32 / frame.height.max(1) as i32;
+            if option_selected(&after, check_x, check_y) {
+                crate::logln!("已点击选项 {choice}");
+                return Ok(true);
+            }
+        }
+        crate::logln!("选项 {choice} 尚未选中，重试 {attempt}");
+    }
+    Ok(false)
+}
+
+pub fn option_selected(frame: &Bgr, x: i32, y: i32) -> bool {
+    let half_w = (frame.width as i32 / 10).clamp(36, 140);
+    let half_h = (frame.height as i32 / 36).clamp(12, 22);
+    let x0 = (x - half_w).max(0) as usize;
+    let y0 = (y - half_h).max(0) as usize;
+    let x1 = ((x + half_w) as usize).min(frame.width);
+    let y1 = ((y + half_h) as usize).min(frame.height);
+    let mut gold = 0usize;
+    let mut y = y0;
+    while y < y1 {
+        let mut x = x0;
+        while x < x1 {
+            if gold_border(frame.pixel(x, y)) {
+                gold += 1;
+                if gold >= 24 {
+                    return true;
+                }
+            }
+            x += 2;
+        }
+        y += 2;
+    }
+    false
+}
+
+fn gold_border(pixel: [u8; 3]) -> bool {
+    let [b, g, r] = pixel;
+    let r = r as i16;
+    let g = g as i16;
+    let b = b as i16;
+    r > 160 && g > 120 && r > b + 30 && g > b + 10
 }
 
 fn record_miss(frame: &Bgr, hit: &QuizHit) {
@@ -368,9 +414,10 @@ fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
             if !should_replace_answer(&bank[index].answer, &answer) {
                 return;
             }
-            bank[index].answer = answer;
+            bank[index].answer = answer.clone();
             bank[index].version = "learned".into();
             write_bank(bank);
+            upload_learned(question, &answer);
             crate::logln!("已用揭晓答案更新题库");
             return;
         }
@@ -380,10 +427,41 @@ fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: &str) {
         id,
         version: "learned".into(),
         question: question.to_string(),
-        answer,
+        answer: answer.clone(),
     });
     write_bank(bank);
+    upload_learned(question, &answer);
     crate::logln!("已把揭晓答案写入题库");
+}
+
+fn merge_learned(bank: &mut Vec<QuizItem>, incoming: &[QuizItem]) -> usize {
+    let mut changed = 0;
+    for item in incoming {
+        let question = item.question.trim();
+        let answer = clean_answer(&item.answer);
+        if !question_formed(question) || !usable_answer(&answer) {
+            continue;
+        }
+        if let Some((index, score)) = best_bank_match(bank, question) {
+            if score >= 0.82 {
+                if should_replace_answer(&bank[index].answer, &answer) {
+                    bank[index].answer = answer;
+                    bank[index].version = "learned".into();
+                    changed += 1;
+                }
+                continue;
+            }
+        }
+        let id = bank.iter().map(|entry| entry.id).max().unwrap_or(0) + 1;
+        bank.push(QuizItem {
+            id,
+            version: "learned".into(),
+            question: question.to_string(),
+            answer,
+        });
+        changed += 1;
+    }
+    changed
 }
 
 fn best_bank_match(bank: &[QuizItem], question: &str) -> Option<(usize, f32)> {
@@ -397,20 +475,7 @@ fn write_bank(bank: &[QuizItem]) {
     if cfg!(test) {
         return;
     }
-    let path = bank_path();
-    let value = json!(
-        bank.iter()
-            .map(|item| json!({
-                "id": item.id,
-                "version": item.version,
-                "question": item.question,
-                "answer": item.answer,
-            }))
-            .collect::<Vec<_>>()
-    );
-    if let Ok(bytes) = serde_json::to_vec(&value) {
-        let _ = std::fs::write(&path, bytes);
-    }
+    let _ = write_bank_file(&bank_path(), bank);
 }
 
 fn report(hit: &QuizHit) {
@@ -438,40 +503,52 @@ fn emit(hit: &QuizHit) {
 
 pub fn load_bank(update: bool) -> Result<Vec<QuizItem>> {
     let path = bank_path();
-    if !update {
-        if let Some(items) = read_bank(&path) {
-            crate::logln!("题库 {} 条：{}", items.len(), path.display());
-            return Ok(items);
-        }
-    }
-    match download_bank() {
-        Ok(items) => {
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let value = json!(
+    let local = read_bank(&path);
+    let mut bank = if update || local.is_none() {
+        match download_bank() {
+            Ok(items) => {
+                crate::logln!("已更新题库 {} 条", items.len());
                 items
-                    .iter()
-                    .map(|item| json!({
-                        "id": item.id,
-                        "version": item.version,
-                        "question": item.question,
-                        "answer": item.answer,
-                    }))
-                    .collect::<Vec<_>>()
-            );
-            let _ = std::fs::write(&path, serde_json::to_vec(&value)?);
-            crate::logln!("已更新题库 {} 条", items.len());
-            Ok(items)
-        }
-        Err(err) => {
-            if let Some(items) = read_bank(&path) {
-                crate::logln!("题库下载失败，改用本地缓存：{err}");
-                return Ok(items);
             }
-            Err(err)
+            Err(err) => {
+                if let Some(items) = local.clone() {
+                    crate::logln!("题库下载失败，改用本地缓存：{err}");
+                    items
+                } else {
+                    return Err(err);
+                }
+            }
         }
+    } else {
+        local.clone().unwrap_or_default()
+    };
+    if let Some(local_items) = local.as_ref() {
+        let learned: Vec<QuizItem> = local_items
+            .iter()
+            .filter(|item| item.version == "learned")
+            .cloned()
+            .collect();
+        merge_learned(&mut bank, &learned);
     }
+    match fetch_learned() {
+        Ok(remote) => {
+            let changed = merge_learned(&mut bank, &remote);
+            if changed > 0 {
+                crate::logln!("已同步共享题库，更新 {changed} 条");
+            } else {
+                crate::logln!("共享题库已是最新，{} 条", remote.len());
+            }
+        }
+        Err(err) => crate::logln!("共享题库同步失败，继续使用本地题库：{err}"),
+    }
+    if !cfg!(test) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        write_bank_file(&path, &bank)?;
+    }
+    crate::logln!("题库 {} 条：{}", bank.len(), path.display());
+    Ok(bank)
 }
 
 fn bank_path() -> PathBuf {
@@ -486,17 +563,74 @@ fn read_bank(path: &Path) -> Option<Vec<QuizItem>> {
 fn download_bank() -> Result<Vec<QuizItem>> {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
     runtime.block_on(async {
-        let insecure = std::env::var("WARPATH_SSL_VERIFY")
-            .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
-            .unwrap_or(false);
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .danger_accept_invalid_certs(insecure)
-            .user_agent("warpath_helper")
-            .build()?;
+        let client = http_client(30)?;
         let bytes = client.get(BANK_URL).send().await?.error_for_status()?.bytes().await?;
         parse_bank(&maybe_gunzip(&bytes)?).context("题库不是有效 JSON")
     })
+}
+
+fn fetch_learned() -> Result<Vec<QuizItem>> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+    runtime.block_on(async {
+        let client = http_client(8)?;
+        let bytes = client.get(LEARNED_URL).send().await?.error_for_status()?.bytes().await?;
+        parse_bank_items(&bytes, true).context("共享题库不是有效 JSON")
+    })
+}
+
+fn upload_learned(question: &str, answer: &str) {
+    if cfg!(test) {
+        return;
+    }
+    let question = question.trim().to_string();
+    let answer = answer.trim().to_string();
+    if question.is_empty() || answer.is_empty() {
+        return;
+    }
+    let result = (|| -> Result<()> {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        runtime.block_on(async {
+            let client = http_client(8)?;
+            client
+                .post(LEARNED_URL)
+                .bearer_auth(LEARNED_TOKEN)
+                .json(&json!({ "question": question, "answer": answer }))
+                .send()
+                .await?
+                .error_for_status()?;
+            Ok(())
+        })
+    })();
+    match result {
+        Ok(()) => crate::logln!("已上传共享题库"),
+        Err(err) => crate::logln!("共享题库上传失败：{err}"),
+    }
+}
+
+fn http_client(timeout_secs: u64) -> Result<reqwest::Client> {
+    let insecure = std::env::var("WARPATH_SSL_VERIFY")
+        .map(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "no" | "off"))
+        .unwrap_or(false);
+    Ok(reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs))
+        .danger_accept_invalid_certs(insecure)
+        .user_agent("warpath_helper")
+        .build()?)
+}
+
+fn write_bank_file(path: &Path, bank: &[QuizItem]) -> Result<()> {
+    let value = json!(
+        bank.iter()
+            .map(|item| json!({
+                "id": item.id,
+                "version": item.version,
+                "question": item.question,
+                "answer": item.answer,
+            }))
+            .collect::<Vec<_>>()
+    );
+    std::fs::write(path, serde_json::to_vec(&value)?)?;
+    Ok(())
 }
 
 fn maybe_gunzip(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -536,6 +670,10 @@ fn excel_date_text(serial: i64) -> Option<String> {
 }
 
 fn parse_bank(bytes: &[u8]) -> Result<Vec<QuizItem>> {
+    parse_bank_items(bytes, false)
+}
+
+fn parse_bank_items(bytes: &[u8], allow_empty: bool) -> Result<Vec<QuizItem>> {
     let value: Value = serde_json::from_slice(bytes)?;
     let rows = value.as_array().context("题库顶层不是数组")?;
     let mut items = Vec::with_capacity(rows.len());
@@ -558,7 +696,7 @@ fn parse_bank(bytes: &[u8]) -> Result<Vec<QuizItem>> {
             answer,
         });
     }
-    if items.is_empty() {
+    if items.is_empty() && !allow_empty {
         bail!("题库为空");
     }
     Ok(items)
@@ -661,12 +799,12 @@ fn scan_reveal_in(frame: &Bgr, tight: bool) -> Option<String> {
         y += 2;
     }
     let (index, count) = counts.iter().enumerate().max_by_key(|(_, count)| *count)?;
-    let min_green = (frame.width * frame.height) / 4000;
-    if *count < min_green.max(120) {
+    let min_green = ((frame.width * frame.height) / 1500).max(400);
+    if *count < min_green {
         return None;
     }
     let second = counts.iter().enumerate().filter(|(i, _)| *i != index).map(|(_, count)| *count).max().unwrap_or(0);
-    if *count < second.saturating_mul(3).max(120) {
+    if *count < second.saturating_mul(3).max(min_green) {
         return None;
     }
     ["A", "B", "C", "D"].get(index).map(|label| (*label).to_string())
@@ -731,8 +869,8 @@ fn revealed_choice(frame: &Bgr, clicks: &[(i32, i32)]) -> Option<String> {
         }
     }
     let (index, count) = best?;
-    let min_green = (frame.width * frame.height) / 1800;
-    if count < min_green.max(80) {
+    let min_green = ((frame.width * frame.height) / 1500).max(400);
+    if count < min_green {
         return None;
     }
     labels.get(index).map(|label| (*label).to_string())
@@ -743,7 +881,7 @@ fn correct_green(pixel: [u8; 3]) -> bool {
     let g = g as i16;
     let r = r as i16;
     let b = b as i16;
-    g > 120 && g > r + 20 && g > b + 10
+    g > 130 && g > r + 28 && g > b + 16
 }
 
 fn best_question<'a>(bank: &'a [QuizItem], ocr: &str) -> Option<(&'a QuizItem, f32)> {
@@ -1002,7 +1140,11 @@ fn useful_bands(frame: &Bgr, tight: bool) -> Vec<Band> {
 fn quiz_layout(frame: &Bgr, tight: bool) -> Option<(Band, Band, Band)> {
     let bands = useful_bands(frame, tight);
     let min_width = frame.width * 28 / 100;
-    let min_height = 12usize;
+    let min_height = if frame.height >= 400 {
+        (frame.height * 28 / 1000).max(15)
+    } else {
+        12
+    };
     let option_top = if tight || frame.height < 500 {
         frame.height * 28 / 100
     } else {
@@ -1104,6 +1246,9 @@ fn usable_answer(text: &str) -> bool {
     let cjk = chars.iter().filter(|ch| ('\u{4e00}'..='\u{9fff}').contains(*ch)).count();
     let digits = chars.iter().filter(|ch| ch.is_ascii_digit()).count();
     if latin >= 2 && cjk == 0 && digits == 0 {
+        return false;
+    }
+    if cjk == 0 && latin >= 3 && digits >= 1 && chars.len() <= 6 && !text.contains('-') && !text.contains('/') {
         return false;
     }
     true
@@ -2047,6 +2192,55 @@ mod tests {
     }
 
     #[test]
+    fn merge_learned_keeps_official_and_adds_new_question() {
+        let mut bank = sample_bank();
+        let official_question = bank[0].question.clone();
+        let official = bank[0].answer.clone();
+        let changed = merge_learned(
+            &mut bank,
+            &[
+                QuizItem {
+                    id: 1,
+                    version: "learned".into(),
+                    question: official_question,
+                    answer: official.clone(),
+                },
+                QuizItem {
+                    id: 2,
+                    version: "learned".into(),
+                    question: "联盟军演的一场战斗持续多长时间?".into(),
+                    answer: "15分钟".into(),
+                },
+            ],
+        );
+        assert_eq!(changed, 1);
+        assert_eq!(bank[0].answer, official);
+        assert!(bank.iter().any(|item| item.question.contains("联盟军演的一场战斗") && item.answer == "15分钟"));
+    }
+
+    #[test]
+    fn merge_learned_restores_answer_after_official_refresh() {
+        let mut bank = vec![QuizItem {
+            id: 194,
+            version: "cn".into(),
+            question: "蓝鹰阵营榴弹炮对工事伤害倍率是多少？".into(),
+            answer: "3".into(),
+        }];
+        let changed = merge_learned(
+            &mut bank,
+            &[QuizItem {
+                id: 1,
+                version: "learned".into(),
+                question: "蓝鹰阵营榴弹炮对工事伤害倍率是多少？".into(),
+                answer: "300%".into(),
+            }],
+        );
+        assert_eq!(changed, 1);
+        assert_eq!(bank[0].answer, "300%");
+        assert_eq!(bank[0].version, "learned");
+    }
+
+    #[test]
     fn reveal_ocr_junk_is_rejected_or_cleaned() {
         assert_eq!(clean_answer("大幅降低受到伤害  诊"), "大幅降低受到伤害");
         assert_eq!(clean_answer("冬猎R"), "冬猎");
@@ -2057,6 +2251,9 @@ mod tests {
         assert!(!usable_answer("i"));
         assert!(usable_answer("20"));
         assert!(usable_answer("9"));
+        assert!(usable_answer("Me262"));
+        assert!(usable_answer("M1A1"));
+        assert!(!usable_answer("MAS4"));
         assert!(!question_formed("止收建工亩比共但的性效田右."));
         assert!(!question_formed("为了身体健康，应该好好休息了"));
         assert!(!question_formed("当前报名人数：1"));

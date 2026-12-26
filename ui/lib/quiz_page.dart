@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'backend.dart';
+import 'telemetry.dart';
 
 const _panel = Color(0xFF181C20);
 const _panelRaised = Color(0xFF20262C);
@@ -16,6 +17,7 @@ const _green = Color(0xFF6FBF8A);
 const _red = Color(0xFFD36B5A);
 
 const _bankUrl = 'https://i.dmzgame.com/warpath/wiki/json/db-dati.json';
+const _learnedUrl = 'https://warpath-quiz-bank.zhibei66.workers.dev/learned';
 
 class QuizPage extends StatefulWidget {
   const QuizPage({super.key, required this.launch});
@@ -76,25 +78,30 @@ class _QuizPageState extends State<QuizPage> {
     try {
       final file = _cacheFile();
       List<_QuizItem> items = [];
-      if (!refresh && file != null && file.existsSync()) {
+      final synced = await _syncBank(refresh: refresh);
+      if (synced && file != null && file.existsSync()) {
         items = _decode(file.readAsStringSync());
       }
-      if (items.isEmpty) {
-        final client = HttpClient();
-        try {
-          final request = await client.getUrl(Uri.parse(_bankUrl)).timeout(const Duration(seconds: 30));
-          final response = await request.close().timeout(const Duration(seconds: 30));
-          final chunks = await response.fold<List<int>>(<int>[], (prev, chunk) => prev..addAll(chunk));
-          final raw = chunks.length >= 2 && chunks[0] == 0x1f && chunks[1] == 0x8b ? gzip.decode(chunks) : chunks;
-          final body = utf8.decode(raw);
-          items = _decode(body);
-          if (file != null && items.isNotEmpty) {
-            file.parent.createSync(recursive: true);
-            file.writeAsStringSync(body);
-          }
-        } finally {
-          client.close(force: true);
-        }
+      if (items.isEmpty && file != null && file.existsSync()) {
+        items = _decode(file.readAsStringSync());
+      }
+      if (items.isEmpty || (refresh && !synced)) {
+        items = await _downloadOfficial();
+      }
+      if (!synced) {
+        items = _mergeLearned(items, await _downloadLearned());
+      }
+      if ((!synced || refresh) && file != null && items.isNotEmpty) {
+        file.parent.createSync(recursive: true);
+        file.writeAsStringSync(jsonEncode([
+          for (final item in items)
+            {
+              'id': item.id,
+              'version': item.version,
+              'question': item.question,
+              'answer': item.answer,
+            }
+        ]));
       }
       if (!mounted) return;
       setState(() {
@@ -113,9 +120,64 @@ class _QuizPageState extends State<QuizPage> {
   }
 
   File? _cacheFile() {
-    final root = widget.launch?.root.path;
+    final root = widget.launch?.root.path ?? BackendRunner.locate()?.root.path;
     if (root == null) return null;
     return File('$root\\quiz_bank.json');
+  }
+
+  Future<bool> _syncBank({required bool refresh}) async {
+    final launch = widget.launch ?? BackendRunner.locate();
+    if (launch == null) return false;
+    try {
+      final result = await Process.run(
+        launch.executable.path,
+        [refresh ? '--quiz-update' : '--quiz-sync'],
+        workingDirectory: launch.root.path,
+      );
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<List<_QuizItem>> _downloadOfficial() async {
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(Uri.parse(_bankUrl)).timeout(const Duration(seconds: 30));
+      final response = await request.close().timeout(const Duration(seconds: 30));
+      final chunks = await response.fold<List<int>>(<int>[], (prev, chunk) => prev..addAll(chunk));
+      final raw = chunks.length >= 2 && chunks[0] == 0x1f && chunks[1] == 0x8b ? gzip.decode(chunks) : chunks;
+      return _decode(utf8.decode(raw));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<List<_QuizItem>> _downloadLearned() async {
+    final client = HttpClient();
+    try {
+      final request = await client.getUrl(Uri.parse(_learnedUrl)).timeout(const Duration(seconds: 8));
+      final response = await request.close().timeout(const Duration(seconds: 8));
+      final body = await response.transform(utf8.decoder).join();
+      return _decode(body);
+    } catch (_) {
+      return [];
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  List<_QuizItem> _mergeLearned(List<_QuizItem> bank, List<_QuizItem> learned) {
+    final items = [...bank];
+    for (final item in learned) {
+      final index = items.indexWhere((entry) => entry.question == item.question);
+      if (index >= 0) {
+        items[index] = item;
+      } else {
+        items.add(item);
+      }
+    }
+    return items;
   }
 
   List<_QuizItem> _decode(String body) {
@@ -198,6 +260,7 @@ class _QuizPageState extends State<QuizPage> {
   }
 
   void _onLine(String line) {
+    AppLog.add(line);
     if (!line.startsWith('QUIZ ')) {
       final text = line.trim();
       if (text.isEmpty || text.startsWith('题库 ') || text.startsWith('已更新题库') || text.startsWith('开始识别')) {

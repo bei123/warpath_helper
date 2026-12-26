@@ -1,0 +1,13 @@
+{
+  "name": "warpath-helper-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Linux-ready update mirror and device report server for warpath_helper",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

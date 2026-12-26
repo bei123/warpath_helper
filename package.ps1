@@ -25,9 +25,9 @@ if (-not $Iscc) {
 }
 
 $Version = $env:APP_VERSION
-if (-not $Version) { $Version = "1.0.0" }
+if (-not $Version) { $Version = "1.2.4" }
 $Version = ($Version -replace '[^0-9A-Za-z._-]', '')
-if (-not $Version) { $Version = "1.0.0" }
+if (-not $Version) { $Version = "1.2.4" }
 
 $Model = Join-Path $Root "models\PP-OCRv6_rec_small.onnx"
 $Dict = Join-Path $Root "assets\ppocrv6_dict.txt"
@@ -45,7 +45,7 @@ Pop-Location
 
 Write-Host "Building Flutter UI..."
 Push-Location (Join-Path $Root "ui")
-& $Flutter build windows
+& $Flutter build windows --build-name=$Version --build-number=6
 if ($LASTEXITCODE -ne 0) { throw "flutter build failed" }
 Pop-Location
 
@@ -54,7 +54,7 @@ if (Test-Path $Preserve) {
     Remove-Item $Preserve -Recurse -Force
 }
 New-Item -ItemType Directory -Path $Preserve | Out-Null
-foreach ($name in @("quiz_bank.json", "quiz_misses", "learned", "cake_templates", "cake_config.json")) {
+foreach ($name in @("quiz_bank.json", "quiz_misses", "learned", "cake_templates", "cake_config.json", "update_source.txt", "device_id.txt")) {
     $src = Join-Path $Dist $name
     if (Test-Path $src) {
         Copy-Item $src (Join-Path $Preserve $name) -Recurse -Force
@@ -108,7 +108,7 @@ foreach ($dll in $RuntimeDlls) {
     Copy-Item $src (Join-Path $Dist $dll) -Force
 }
 
-foreach ($name in @("quiz_bank.json", "quiz_misses", "learned", "cake_templates", "cake_config.json")) {
+foreach ($name in @("quiz_bank.json", "quiz_misses", "learned", "cake_templates", "cake_config.json", "update_source.txt", "device_id.txt")) {
     $src = Join-Path $Preserve $name
     $dest = Join-Path $Dist $name
     if (Test-Path $src) {
@@ -130,7 +130,11 @@ if (-not (Test-Path (Join-Path $Dist "cake_templates")) -and (Test-Path (Join-Pa
 if (-not (Test-Path (Join-Path $Dist "cake_config.json")) -and (Test-Path (Join-Path $Root "cake_config.json"))) {
     Copy-Item (Join-Path $Root "cake_config.json") (Join-Path $Dist "cake_config.json") -Force
 }
+if (-not (Test-Path (Join-Path $Dist "update_source.txt")) -and (Test-Path (Join-Path $Root "update_source.txt"))) {
+    Copy-Item (Join-Path $Root "update_source.txt") (Join-Path $Dist "update_source.txt") -Force
+}
 
+Set-Content -Path (Join-Path $Dist "version.txt") -Value $Version -Encoding ascii
 Write-Host "Packaged to $Dist"
 Get-ChildItem $Dist | Select-Object Name, Length, Mode
 
