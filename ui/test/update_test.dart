@@ -61,7 +61,7 @@ Set-Content -LiteralPath $Setup -Value $Dir -Encoding utf8
       updateApplyArgs(
         scriptPath: script.path,
         parentId: pid,
-        expected: '1.3.3',
+        expected: '1.3.4',
         setupPath: marker.path,
         appDir: appDir,
         uiPath: '$appDir\\warpath_helper_ui.exe',
@@ -83,7 +83,7 @@ Set-Content -LiteralPath $Setup -Value $Dir -Encoding utf8
       appDir: dir.path,
       uiPath: Platform.resolvedExecutable,
       parentId: pid,
-      expected: '1.3.3',
+      expected: '1.3.4',
     ));
     expect(result.exitCode, 1);
     expect(File('${dir.path}\\ready').existsSync(), isFalse);
@@ -101,7 +101,7 @@ Set-Content -LiteralPath $Setup -Value $Dir -Encoding utf8
 function Start-Process($FilePath, $ArgumentList, $WorkingDirectory, [switch]$PassThru) {
   if ($PassThru) {
     if ($ArgumentList -notcontains ('/DIR="{0}"' -f $Dir)) { throw 'Wrong /DIR' }
-    [IO.File]::WriteAllText((Join-Path $Dir 'version.txt'), '1.3.3')
+    [IO.File]::WriteAllText((Join-Path $Dir 'version.txt'), '1.3.4')
     $fake = [pscustomobject]@{ExitCode=0}
     $fake | Add-Member ScriptMethod WaitForExit {}
     return $fake
@@ -119,7 +119,7 @@ $ErrorActionPreference = 'Stop'
         appDir: dir.path,
         uiPath: Platform.resolvedExecutable,
         parentId: parent.pid,
-        expected: '1.3.3',
+        expected: '1.3.4',
       ),
     );
     for (var i = 0; i < 100 && !File('${dir.path}\\ready').existsSync(); i++) {
