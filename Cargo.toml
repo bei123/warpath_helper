@@ -1,8 +1,14 @@
 [package]
 name = "warpath_helper"
-version = "0.1.0"
+version = "1.2.9"
 edition = "2024"
 description = "Warpath navy training and attack helper, rewritten in Rust"
+
+# The Windows CLI embeds requireAdministrator; tests live in lib and tests/.
+[[bin]]
+name = "warpath_helper"
+path = "src/main.rs"
+test = false
 
 [dependencies]
 anyhow = "1"

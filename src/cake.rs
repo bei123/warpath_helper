@@ -174,10 +174,12 @@ pub fn run(args: CakeArgs) -> Result<()> {
         lead: config.lead,
         templates,
     });
-    if args.click {
+    let click_window = || {
         let hwnd = crate::background::locate_game().context("请先打开战火勋章")?;
         crate::host::ensure_click_access(hwnd)?;
-    }
+        Ok::<_, anyhow::Error>(hwnd)
+    };
+    let mut window = if args.click { Some(click_window()?) } else { None };
     let mut grabber = CakeGrabber::new(region)?;
     let overlay = match CakeOverlay::start(region) {
         Ok(overlay) => Some(overlay),
@@ -186,7 +188,13 @@ pub fn run(args: CakeArgs) -> Result<()> {
             None
         }
     };
+    struct TimerGuard;
+    impl Drop for TimerGuard {
+        fn drop(&mut self) { set_timer_resolution(false); }
+    }
     set_timer_resolution(true);
+    let _timer = TimerGuard;
+    let mut retry = crate::recovery::Recovery::default();
     crate::logln!(
         "开始识别蛋糕区域 {}x{}，{}。按 F8 暂停点击，F9 或停止结束",
         region.width,
@@ -202,13 +210,22 @@ pub fn run(args: CakeArgs) -> Result<()> {
     let mut last_ms = 0.0f32;
     loop {
         if stop_requested() || f_held(0x78) {
-            set_timer_resolution(false);
             crate::logln!("已停止");
             return Ok(());
         }
         let f8 = f_held(0x77);
         if f8 && !f8_was {
-            clicking = !clicking;
+            if clicking {
+                clicking = false;
+            } else {
+                match click_window() {
+                    Ok(hwnd) => {
+                        window = Some(hwnd);
+                        clicking = true;
+                    }
+                    Err(err) => crate::logln!("无法恢复点击：{err}"),
+                }
+            }
             crate::logln!("{}", if clicking { "已开始点击" } else { "已暂停点击" });
         }
         f8_was = f8;
@@ -218,12 +235,31 @@ pub fn run(args: CakeArgs) -> Result<()> {
             }
             std::thread::sleep(Duration::from_millis(4));
         }
-        let grabbed = grabber.grab_frame()?;
+        let grabbed = grabber.grab_frame();
         if !grabber.using_dxgi() {
             if let Some(overlay) = overlay.as_ref() {
                 overlay.set_hidden(false);
             }
         }
+        let grabbed = match grabbed {
+            Ok(frame) if frame.fresh || frame.captured.elapsed() < Duration::from_secs(3) => frame,
+            result => {
+                let err = result.err().unwrap_or_else(|| anyhow::anyhow!("截图已过期"));
+                if !args.watch { return Err(err); }
+                clicking = false;
+                tracker = ClickTracker::default();
+                last_targets.clear();
+                retry.pause("蛋糕截图，已暂停点击", err, || f_held(0x78))?;
+                grabber = loop {
+                    match CakeGrabber::new(region) {
+                        Ok(next) => break next,
+                        Err(err) => retry.pause("重建蛋糕截图", err, || f_held(0x78))?,
+                    }
+                };
+                continue;
+            }
+        };
+        if grabbed.fresh { retry.reset(); }
         if !grabbed.fresh {
             if let Some(overlay) = overlay.as_ref() {
                 overlay.show(&last_targets, last_captured);
@@ -237,6 +273,11 @@ pub fn run(args: CakeArgs) -> Result<()> {
         let detect_started = Instant::now();
         let targets = detector.detect(&grabbed.image, true);
         let detect_ms = detect_started.elapsed().as_secs_f32() * 1000.0;
+        if clicking && window != Some(crate::host::foreground_window()) {
+            clicking = false;
+            tracker = ClickTracker::default();
+            crate::logln!("游戏窗口已离开前台，点击已暂停。确认区域后按 F8 恢复");
+        }
         if clicking {
             click_round(&region, &targets, &config, &mut tracker, &mut last_click, captured)?;
         }
@@ -250,7 +291,6 @@ pub fn run(args: CakeArgs) -> Result<()> {
             std::thread::sleep(Duration::from_millis(4));
         }
         if !args.watch {
-            set_timer_resolution(false);
             return Ok(());
         }
     }

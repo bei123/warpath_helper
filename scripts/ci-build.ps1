@@ -5,15 +5,11 @@ param(
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 
-if (-not $Version) {
-    if ($env:APP_VERSION) {
-        $Version = $env:APP_VERSION
-    } elseif ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match "^v(.+)$") {
-        $Version = $Matches[1]
-    } else {
-        $Version = "1.2.9"
-    }
+if (!$Version -and !$env:APP_VERSION -and $env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -match "^v(.+)$") {
+    $Version = $Matches[1]
 }
+if (!$Version) { $Version = $env:APP_VERSION }
+$Version = (& (Join-Path $PSScriptRoot "release-version.ps1") -Requested $Version).Version
 $env:APP_VERSION = $Version
 Write-Host "Building version $Version"
 

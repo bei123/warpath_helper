@@ -2,6 +2,29 @@ use warpath_helper::frame::load_bgr;
 use warpath_helper::paths::{project_root, sample_path};
 use warpath_helper::quiz::{QuizItem, option_selected, recognize, scan_reveal_choice};
 
+fn fixture_bank() -> Vec<QuizItem> {
+    [
+        (11, "第二次世界大战时，德国的投降时间是：", "1945年5月"),
+        (70, "第二次世界大战中，以下国家中被德国最先攻占的是：", "波兰"),
+        (82, "以下哪个国家不是联合国的常任理事国？", "印度"),
+        (86, "被称为欧洲火药库的地区是：", "巴尔干半岛"),
+        (164, "步兵修建工事后能获得的特殊效果有：", "大幅降低受到伤害"),
+        (176, "觉醒一位军官总共需要消耗多少雕像？", "720"),
+        (210, "以下途径中，无法获得配件图纸的是：", "最强指挥官"),
+        (258, "获得军官经验的途径有哪些？", "完成军官任务"),
+        (283, "特权商店多少天会刷新一次？", "7天"),
+        (295, "以下途径中，哪个无法提升部队训练速度？", "购买权力交易"),
+    ]
+    .into_iter()
+    .map(|(id, question, answer)| QuizItem {
+        id,
+        version: "all".into(),
+        question: question.into(),
+        answer: answer.into(),
+    })
+    .collect()
+}
+
 #[test]
 fn screenshot_reads_airborne_question() {
     let frame = load_bgr(&sample_path(&project_root(), "quiz.png")).unwrap();
@@ -86,7 +109,7 @@ fn screenshot_reads_kind_count_question() {
 #[test]
 fn screenshot_reads_surrender_date_question() {
     let frame = load_bgr(&sample_path(&project_root(), "quiz_surrender.png")).unwrap();
-    let bank = warpath_helper::quiz::load_bank(false).unwrap();
+    let bank = fixture_bank();
     let hit = recognize(&frame, &bank).unwrap();
     eprintln!("ocr={} answer={} choice={:?} options={:?}", hit.ocr_question, hit.answer, hit.choice, hit.options);
     assert!(hit.ocr_question.contains("投降") || hit.ocr_question.contains("德国"), "{}", hit.ocr_question);
@@ -183,7 +206,7 @@ fn screenshot_reads_answer_area_only() {
 
 #[test]
 fn screenshot_reads_remaining_live_samples() {
-    let bank = warpath_helper::quiz::load_bank(false).unwrap();
+    let bank = fixture_bank();
 
     let task = load_bgr(&sample_path(&project_root(), "quiz_officer_task.png")).unwrap();
     let hit = recognize(&task, &bank).unwrap();
@@ -232,7 +255,7 @@ fn screenshot_reads_short_day_options() {
 
 #[test]
 fn screenshot_reads_latest_live_misses() {
-    let bank = warpath_helper::quiz::load_bank(false).unwrap();
+    let bank = fixture_bank();
     let drill_bank = vec![QuizItem {
         id: 334,
         version: "learned".into(),

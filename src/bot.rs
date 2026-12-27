@@ -50,7 +50,13 @@ impl Bot {
     }
 
     fn capture(&self) -> Result<Bgr> {
-        with_host(|h| h.capture())
+        let mut retry = crate::recovery::Recovery::default();
+        loop {
+            match with_host(|h| h.capture()) {
+                Ok(frame) => return Ok(frame),
+                Err(err) => retry.pause("海军截图", err, || with_host(|h| h.check().is_err()))?,
+            }
+        }
     }
 
     fn screen(&self, panel_only: bool) -> Result<(crate::vision::State, Stats)> {

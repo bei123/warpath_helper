@@ -12,5 +12,6 @@ pub mod imgops;
 pub mod ocr;
 pub mod paths;
 pub mod quiz;
+mod recovery;
 pub mod reserve;
 pub mod vision;

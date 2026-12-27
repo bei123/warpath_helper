@@ -199,7 +199,7 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 - `dist\warpath_helper-Setup-1.2.9.exe`
 - `dist\warpath_helper-1.2.9-windows-x64.zip`
 
-没有安装 Inno Setup 6 时仍会生成发行目录和 zip。可用环境变量覆盖安装包版本，例如 `$env:APP_VERSION = "1.2.9"`。
+没有安装 Inno Setup 6 时仍会生成发行目录和 zip。发行版本以 `Cargo.toml` 为准；同步更新 `Cargo.lock` 和 `ui/pubspec.yaml` 的版本，Flutter 的 `+数字` 为构建号。打包、CI、发布前执行 `./scripts/release-version.ps1` 校验，传入版本或标签去掉 v 后必须一致。
 
 ## 命令行
 
@@ -265,7 +265,16 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 .\target\release\warpath_helper.exe --help
 ```
 
+## 故障恢复
+
+- 海军截图失败后在原窗口重试；竞答循环会重新连接唯一游戏窗口，丢弃旧题缓存。非答题画面属于正常等待，不计入 OCR 故障。
+- 蛋糕点击时游戏离开前台会暂停点击。蛋糕循环截图失败或连续 3 秒无新帧时重建截图器并暂停点击，确认窗口和框选位置后按 F8 恢复。
+- 连续故障按 100、200、400、800 毫秒退避，最多重试 12 次或在 10 秒后停止重试；不打断已经进入的系统调用。恢复不会重放整轮操作。海军和竞答可按 F10，蛋糕可按 F9 停止。
+
 ## 测试
+
+`cargo test --test regression` 对同一张竞答图按宽度 1280、1600、1920 等比缩放，检查答案、选项坐标和选中状态。另以海军样例和本地 `failures/` 中以 `attack_`、`base_`、`probe_` 开头的 PNG 检查竞答误识别。失败截图不提交到仓库。
+
 
 ```powershell
 cargo test

@@ -1,6 +1,6 @@
 ﻿#define MyAppName "战火勋章助手"
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.9"
+  #error "Pass MyAppVersion via package.ps1"
 #endif
 #define MyAppPublisher "warpath"
 #define MyAppExeName "warpath_helper_ui.exe"
