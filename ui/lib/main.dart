@@ -184,6 +184,7 @@ class _HomeShellState extends State<HomeShell> {
   Future<void> _installUpdate(AppUpdate latest) async {
     setState(() => _updating = true);
     var progress = 0.0;
+    var applying = false;
     StateSetter? setDialogState;
     unawaited(showDialog<void>(
       context: context,
@@ -194,7 +195,7 @@ class _HomeShellState extends State<HomeShell> {
             setDialogState = setState;
             return AlertDialog(
               backgroundColor: _panel,
-              title: Text('正在更新到 ${latest.version}'),
+              title: Text(applying ? '正在启动安装程序…' : '正在更新到 ${latest.version}'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -214,7 +215,10 @@ class _HomeShellState extends State<HomeShell> {
         progress = value;
         setDialogState?.call(() {});
       });
-      await launchAppUpdate(setup);
+      applying = true;
+      setDialogState?.call(() {});
+      await BackendRunner.stopForUpdate();
+      await launchAppUpdate(setup, latest.version);
       exit(0);
     } catch (err) {
       if (mounted) {

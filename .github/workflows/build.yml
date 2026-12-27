@@ -1,0 +1,138 @@
+name: Windows build
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        required: true
+        type: boolean
+      tag:
+        type: string
+        default: ''
+    outputs:
+      commit:
+        value: ${{ jobs.windows.outputs.commit }}
+      artifact:
+        value: ${{ jobs.windows.outputs.artifact }}
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      artifact: ${{ steps.source.outputs.artifact }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag && format('refs/tags/{0}', inputs.tag) || github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check source and scope
+        id: source
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE) { throw "Cannot resolve HEAD" }
+          if ($env:RELEASE_TAG) {
+            if ($env:GITHUB_EVENT_NAME -eq 'push' -and $sha -ne $env:GITHUB_SHA) { throw "Tag moved" }
+            "APP_VERSION=$($env:RELEASE_TAG.Substring(1))" >> $env:GITHUB_ENV
+          }
+          "commit=$sha" >> $env:GITHUB_OUTPUT
+          "artifact=warpath_helper-windows-$env:GITHUB_RUN_ATTEMPT" >> $env:GITHUB_OUTPUT
+          if ($env:PR_BASE) {
+            $paths = git diff --name-only --no-renames $env:PR_BASE HEAD
+            if ($LASTEXITCODE) { throw "Cannot compare PR changes" }
+            if ($paths -and !($paths | Where-Object { $_ -cnotmatch '^(docs/|[^/]+\.md$)' })) {
+              "docs=true" >> $env:GITHUB_OUTPUT
+            }
+          }
+
+      - name: Install pinned Rust
+        if: steps.source.outputs.docs != 'true'
+        run: |
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          if ($LASTEXITCODE) { throw "Rust installation failed" }
+          "RUSTUP_TOOLCHAIN=1.100.0" >> $env:GITHUB_ENV
+
+      - name: Validate version
+        if: steps.source.outputs.docs != 'true'
+        run: |
+          $release = ./scripts/release-version.ps1
+          "VERSION=$($release.Version)" >> $env:GITHUB_ENV
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.source.outputs.docs != 'true'
+        with:
+          shared-key: windows-1.100.0
+
+      - uses: subosito/flutter-action@v2
+        if: steps.source.outputs.docs != 'true'
+        with:
+          channel: stable
+          flutter-version: '3.24.5'
+          cache: true
+
+      - uses: actions/cache@v4
+        if: steps.source.outputs.docs != 'true'
+        with:
+          path: |
+            models/PP-OCRv6_rec_small.onnx
+            assets/ppocrv6_dict.txt
+          key: ocr-${{ hashFiles('scripts/fetch-ocr-model.ps1') }}
+
+      - name: Install Inno Setup
+        if: inputs.package
+        run: choco install innosetup --no-progress -y
+
+      - name: Test and optionally package
+        if: steps.source.outputs.docs != 'true'
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          Start-Transcript -Path "$env:RUNNER_TEMP/build.log"
+          try {
+            flutter config --enable-windows-desktop
+            if ($LASTEXITCODE) { throw "Flutter setup failed" }
+            ./scripts/ci-build.ps1 -TestOnly:($env:PACKAGE -ne 'true')
+          } finally { Stop-Transcript }
+
+      - uses: actions/upload-artifact@v4
+        if: inputs.package
+        with:
+          name: ${{ steps.source.outputs.artifact }}
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            dist/warpath_helper-Setup-${{ env.VERSION }}.exe
+            dist/warpath_helper-${{ env.VERSION }}-windows-x64.zip
+            dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: build-log-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/build.log
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: Summary
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
+          DOCS: ${{ steps.source.outputs.docs }}
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          "### Windows: $env:STATUS" >> $env:GITHUB_STEP_SUMMARY
+          if ($env:DOCS -eq 'true') { "Documentation only: tests skipped." >> $env:GITHUB_STEP_SUMMARY }
+          else { "Version: $env:VERSION | Package requested: $env:PACKAGE" >> $env:GITHUB_STEP_SUMMARY }

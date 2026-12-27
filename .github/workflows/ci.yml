@@ -14,45 +14,17 @@ permissions:
   contents: read
 
 jobs:
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      package: ${{ github.event_name != 'pull_request' }}
+
+  # Preserve the original required check.
   windows:
-    runs-on: windows-2022
-    timeout-minutes: 60
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-          flutter-version: 3.24.5
-          cache: true
-
-      - name: Enable Flutter Windows desktop
-        run: flutter config --enable-windows-desktop
-
-      - name: Install Inno Setup
-        run: choco install innosetup --no-progress -y
-
-      - name: Show Inno Setup
-        shell: pwsh
-        run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) { throw "ISCC not found: $iscc" }
-          Write-Host "ISCC $iscc"
-          & $iscc /? | Select-Object -First 6
-
-      - name: Test and package
-        shell: pwsh
-        run: ./scripts/ci-build.ps1
-
-      - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: warpath_helper-windows
-          if-no-files-found: error
-          path: |
-            dist/warpath_helper-Setup-*.exe
-            dist/warpath_helper-*-windows-x64.zip
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.build.result }}

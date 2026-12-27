@@ -1,5 +1,6 @@
 param(
-    [string]$Version = ""
+    [string]$Version = "",
+    [switch]$TestOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -16,33 +17,44 @@ Write-Host "Building version $Version"
 & (Join-Path $PSScriptRoot "fetch-ocr-model.ps1")
 if (-not $?) { throw "fetch OCR model failed" }
 
+$Flutter = (Get-Command flutter -ErrorAction Stop).Source
+$UiJob = Start-Job -ArgumentList $Root, $Flutter -ScriptBlock {
+    param($Root, $Flutter)
+    $ErrorActionPreference = "Stop"
+    Set-Location (Join-Path $Root "ui")
+    & $Flutter pub get --enforce-lockfile
+    if ($LASTEXITCODE) { throw "flutter pub get failed" }
+    & $Flutter test --no-pub
+    if ($LASTEXITCODE) { throw "flutter test failed" }
+    & $Flutter analyze --no-pub
+    if ($LASTEXITCODE) { throw "flutter analyze failed" }
+}
+
 Push-Location $Root
-cargo test
-if ($LASTEXITCODE -ne 0) { throw "cargo test failed" }
-Pop-Location
-
-$Flutter = Get-Command flutter -ErrorAction SilentlyContinue
-if (-not $Flutter) { throw "Flutter not found on PATH" }
-
-Push-Location (Join-Path $Root "ui")
-& $Flutter.Source pub get
-if ($LASTEXITCODE -ne 0) { throw "flutter pub get failed" }
-& $Flutter.Source test
-if ($LASTEXITCODE -ne 0) { throw "flutter test failed" }
-& $Flutter.Source analyze
-if ($LASTEXITCODE -ne 0) { throw "flutter analyze failed" }
-Pop-Location
+try {
+    cargo test --locked
+    $RustExit = $LASTEXITCODE
+    Wait-Job $UiJob | Out-Null
+    Receive-Job $UiJob -ErrorAction Stop
+    if ($UiJob.State -ne 'Completed') { throw "Flutter checks failed" }
+    if ($RustExit) { throw "cargo test failed ($RustExit)" }
+} finally {
+    Pop-Location
+    Remove-Job $UiJob -Force
+}
+if ($TestOnly) { return }
 
 & (Join-Path $Root "package.ps1")
 if (-not $?) { throw "package.ps1 failed" }
 
 $DistRoot = Join-Path $Root "dist"
-$Setup = Join-Path $DistRoot "warpath_helper-Setup-$Version.exe"
-if (-not (Test-Path $Setup)) { throw "installer not found: $Setup" }
-$Portable = Join-Path $DistRoot "warpath_helper"
-$Zip = Join-Path $DistRoot "warpath_helper-$Version-windows-x64.zip"
-if (Test-Path $Zip) { Remove-Item $Zip -Force }
-Compress-Archive -Path $Portable -DestinationPath $Zip -Force
-
-Write-Host "Artifacts:"
-Get-ChildItem $DistRoot -File | Select-Object Name, Length, FullName
+$Names = @("warpath_helper-Setup-$Version.exe", "warpath_helper-$Version-windows-x64.zip")
+$Lines = foreach ($Name in $Names) {
+    $File = Get-Item -LiteralPath (Join-Path $DistRoot $Name) -ErrorAction Stop
+    if ($File.PSIsContainer -or !$File.Length) { throw "Invalid artifact: $Name" }
+    $Hash = (Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$Hash *$Name"
+}
+# GNU sha256sum format: LF, no BOM, relative names in deterministic order.
+[IO.File]::WriteAllText((Join-Path $DistRoot "SHA256SUMS.txt"), ($Lines -join "`n") + "`n", [Text.Encoding]::ASCII)
+$Lines

@@ -38,7 +38,7 @@ if (-not (Test-Path $Model) -or -not (Test-Path $Dict)) {
 
 Write-Host "Building Rust backend..."
 Push-Location $Root
-cargo build --release
+cargo build --release --locked
 if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 Pop-Location
 

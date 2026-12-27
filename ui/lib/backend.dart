@@ -10,6 +10,18 @@ class BackendLaunch {
 }
 
 class BackendRunner {
+  static final _active = <BackendRunner>{};
+
+  static Future<void> stopForUpdate() async {
+    await Future.wait(_active.toList().map((runner) => runner.stop()));
+    for (var i = 0; i < 20 && _active.isNotEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    }
+    if (_active.isNotEmpty) {
+      throw StateError('后台任务尚未退出，请停止任务后重试');
+    }
+  }
+
   Process? _process;
   StreamSubscription<String>? _stdout;
   StreamSubscription<String>? _stderr;
@@ -68,6 +80,7 @@ class BackendRunner {
       },
     );
     _process = process;
+    _active.add(this);
     _stdout = process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
@@ -82,6 +95,7 @@ class BackendRunner {
       _stdout = null;
       _stderr = null;
       _process = null;
+      _active.remove(this);
       onExit(code);
     }));
   }
