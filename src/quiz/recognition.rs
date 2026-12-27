@@ -10,7 +10,9 @@ pub fn recognize(frame: &Bgr, bank: &[QuizItem]) -> Result<QuizHit> {
     let revealed = scan_reveal_choice(frame).or_else(|| revealed_choice(frame, &screen.clicks));
     let matched = best_question(bank, &screen.question);
     let (item_id, version, question, mut answer, score) = if let Some((item, score)) = matched {
-        (item.id, item.version.clone(), item.question.clone(), item.answer.clone(), score)
+        let cleaned = clean_answer(&item.answer);
+        let answer = if usable_answer(&cleaned) { cleaned } else { String::new() };
+        (item.id, item.version.clone(), item.question.clone(), answer, score)
     } else {
         (0, String::new(), String::new(), String::new(), 0.0)
     };
@@ -560,6 +562,19 @@ pub(super) fn usable_answer(text: &str) -> bool {
     if cjk == 0 && latin >= 3 && digits >= 1 && chars.len() <= 6 && !text.contains('-') && !text.contains('/') {
         return false;
     }
+    if cjk == 0 && latin >= 8 {
+        return false;
+    }
+    if cjk == 0 && latin >= 6 && chars.len() >= 10 {
+        return false;
+    }
+    let roman_only = chars
+        .iter()
+        .filter(|ch| ch.is_ascii_alphabetic())
+        .all(|ch| matches!(ch.to_ascii_uppercase(), 'I' | 'V' | 'X'));
+    if cjk > 0 && latin > 0 && digits > 0 && !roman_only && !text.contains('%') {
+        return false;
+    }
     true
 }
 
@@ -574,6 +589,9 @@ pub(super) fn clean_answer(text: &str) -> String {
         }
     }
     strip_model_suffix(&strip_cjk_latin_junk(&text))
+        .trim_end_matches('_')
+        .trim()
+        .to_string()
 }
 
 fn strip_cjk_latin_junk(text: &str) -> String {
@@ -636,7 +654,19 @@ pub(super) fn should_replace_answer(old: &str, new: &str) -> bool {
 }
 
 fn option_quality(hit: &QuizHit) -> usize {
-    hit.options.iter().filter(|option| usable_answer(option)).count()
+    hit.options
+        .iter()
+        .map(|option| {
+            let cleaned = clean_answer(option);
+            if !usable_answer(&cleaned) {
+                0
+            } else if cleaned != option.trim() {
+                1
+            } else {
+                2
+            }
+        })
+        .sum()
 }
 
 pub(super) fn keep_cache(cache: Option<&QuizHit>, hit: &QuizHit) -> bool {
@@ -768,18 +798,87 @@ fn align_option_rows(row_a: &Band, row_b: &Band) -> (Band, Band) {
 fn split_row(frame: &Bgr, band: &Band) -> Result<(Vec<String>, Vec<(i32, i32)>)> {
     let mid = row_mid(frame, band);
     let y = ((band.y0 + band.y1) / 2) as i32;
-    let left_fallback = (((band.x0 + mid) / 2) as i32, y);
-    let right_fallback = (((mid + band.x1) / 2) as i32, y);
+    let cards = option_card_spans(frame, band.y0, band.y1);
+    let (left_x0, left_x1, right_x0, right_x1) = if let Some([left, right]) = cards {
+        (left.0, left.1 + 1, right.0, right.1 + 1)
+    } else {
+        let right_edge = (frame.width * 96 / 100).max(band.x1 + 1).min(frame.width);
+        (band.x0, mid, mid, right_edge)
+    };
+    let left_fallback = (((left_x0 + left_x1) / 2) as i32, y);
+    let right_fallback = (((right_x0 + right_x1) / 2) as i32, y);
+    let clicks = if let Some([left, right]) = cards {
+        vec![
+            (((left.0 + left.1) / 2) as i32, y),
+            (((right.0 + right.1) / 2) as i32, y),
+        ]
+    } else {
+        vec![
+            option_card_click(frame, left_x0, left_x1, band.y0, band.y1, left_fallback),
+            option_card_click(frame, right_x0, right_x1, band.y0, band.y1, right_fallback),
+        ]
+    };
     Ok((
         vec![
             read_option(frame, band.x0, band.y0, mid, band.y1)?,
             read_option(frame, mid, band.y0, band.x1 + 1, band.y1)?,
         ],
-        vec![
-            option_card_click(frame, band.x0, mid, band.y0, band.y1, left_fallback),
-            option_card_click(frame, mid, band.x1 + 1, band.y0, band.y1, right_fallback),
-        ],
+        clicks,
     ))
+}
+
+fn option_card_spans(frame: &Bgr, y0: usize, y1: usize) -> Option<[(usize, usize); 2]> {
+    let y0 = y0.min(frame.height);
+    let y1 = y1.min(frame.height);
+    if y1 <= y0 + 4 || frame.width < 80 {
+        return None;
+    }
+    let mut dens = vec![0usize; frame.width];
+    for y in y0..y1 {
+        for x in 0..frame.width {
+            if card_fill(frame.pixel(x, y)) {
+                dens[x] += 1;
+            }
+        }
+    }
+    let thresh = ((y1 - y0) / 4).max(3);
+    let min_width = (frame.width * 12 / 100).max(48);
+    let max_gap = (frame.width / 240).max(6);
+    let min_x = frame.width * 18 / 100;
+    let mut spans = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut last = 0usize;
+    let mut gap = 0usize;
+    for x in 0..frame.width {
+        if dens[x] >= thresh {
+            if start.is_none() {
+                start = Some(x);
+            }
+            last = x;
+            gap = 0;
+        } else if start.is_some() {
+            gap += 1;
+            if gap > max_gap {
+                let left = start.take().unwrap();
+                if last + 1 - left >= min_width && (left + last) / 2 >= min_x {
+                    spans.push((left, last));
+                }
+                gap = 0;
+            }
+        }
+    }
+    if let Some(left) = start {
+        if last + 1 - left >= min_width && (left + last) / 2 >= min_x {
+            spans.push((left, last));
+        }
+    }
+    if spans.len() < 2 {
+        return None;
+    }
+    spans.sort_by_key(|(left, right)| std::cmp::Reverse(right.saturating_sub(*left)));
+    let mut picked = spans.into_iter().take(2).collect::<Vec<_>>();
+    picked.sort_by_key(|(left, _)| *left);
+    Some([picked[0], picked[1]])
 }
 
 fn option_card_click(
@@ -1176,8 +1275,20 @@ pub(super) fn clean_option(text: &str) -> String {
         if stripped.chars().all(|ch| ch.is_ascii_digit()) && !stripped.is_empty() {
             return stripped.to_string();
         }
+        if percent_or_number(stripped) {
+            return stripped.to_string();
+        }
     }
     strip_option_noise(&normalize_kind_ocr(trimmed))
+}
+
+fn percent_or_number(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() {
+        return false;
+    }
+    let body = text.strip_suffix('%').unwrap_or(text);
+    !body.is_empty() && body.chars().all(|ch| ch.is_ascii_digit())
 }
 
 fn strip_option_noise(text: &str) -> String {
@@ -1186,11 +1297,11 @@ fn strip_option_noise(text: &str) -> String {
         text = text[..index].trim_end_matches(|ch: char| ch.is_ascii_digit() || ch.is_whitespace()).to_string();
     }
     text = text.replace("已选择", "");
-    let mut text = text.trim().to_string();
+    let mut text = text.trim().trim_end_matches('_').trim().to_string();
     let chars: Vec<char> = text.chars().collect();
     if chars.len() >= 3 {
         let latin_prefix = chars.iter().take_while(|ch| ch.is_ascii_alphabetic()).count();
-        if latin_prefix >= 2 && chars[latin_prefix..].iter().all(|ch| ch.is_ascii_digit()) {
+        if latin_prefix >= 2 && percent_or_number(&chars[latin_prefix..].iter().collect::<String>()) {
             return chars[latin_prefix..].iter().collect();
         }
     }
@@ -1198,7 +1309,7 @@ fn strip_option_noise(text: &str) -> String {
     if chars.len() >= 2 && matches!(chars[0], 'A' | 'B' | 'C' | 'D' | 'a' | 'b' | 'c' | 'd') {
         let rest: String = chars[1..].iter().collect();
         let rest = rest.trim();
-        if !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()) {
+        if percent_or_number(rest) {
             return rest.to_string();
         }
     }

@@ -92,9 +92,14 @@ pub fn run(args: QuizArgs) -> Result<()> {
         let frame = load_bgr(path)?;
         let hit = recognize(&frame, &bank)?;
         record_miss(&frame, &hit);
-        if hit.revealed && !hit.answer.is_empty() {
-            remember_answer(&mut bank, &hit.ocr_question, &hit.answer, false);
-            finish_miss(&frame, &hit);
+        if hit.revealed {
+            let answer = reveal_answer_for(None, &hit, scan_reveal_choice(&frame).as_deref().or(hit.choice.as_deref()));
+            if usable_answer(&answer) {
+                remember_answer(&mut bank, &hit.ocr_question, &answer, false);
+                let mut learned_hit = hit.clone();
+                learned_hit.answer = answer;
+                finish_miss(&frame, &learned_hit);
+            }
         }
         report(&hit);
         return Ok(());
@@ -203,11 +208,22 @@ pub fn run(args: QuizArgs) -> Result<()> {
                         if ready && question_formed(&hit.ocr_question) && keep_cache(cache.as_ref(), &hit) {
                             cache = Some(hit.clone());
                         }
-                        if ready && hit.revealed && usable_answer(&hit.answer) && hit.ocr_question != learned {
-                            learned = hit.ocr_question.clone();
-                            let answer = reveal_answer(cache.as_ref(), &hit);
-                            remember_answer(&mut bank, &hit.ocr_question, &answer, true);
-                            finish_miss(&frame, &hit);
+                        if ready && hit.revealed && hit.ocr_question != learned {
+                            let answer = reveal_answer_for(
+                                cache.as_ref(),
+                                &hit,
+                                scan_reveal_choice(&frame).as_deref().or(hit.choice.as_deref()),
+                            );
+                            if usable_answer(&answer) {
+                                learned = hit.ocr_question.clone();
+                                remember_answer(&mut bank, &hit.ocr_question, &answer, true);
+                                let mut learned_hit = hit.clone();
+                                learned_hit.answer = answer;
+                                if learned_hit.choice.is_none() {
+                                    learned_hit.choice = scan_reveal_choice(&frame);
+                                }
+                                finish_miss(&frame, &learned_hit);
+                            }
                         }
                         if ready && key != previous && question_formed(&hit.ocr_question) {
                             previous = key;

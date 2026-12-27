@@ -279,6 +279,14 @@ fn reveal_ocr_junk_is_rejected_or_cleaned() {
     assert!(usable_answer("Me262"));
     assert!(usable_answer("M1A1"));
     assert!(!usable_answer("MAS4"));
+    assert!(!usable_answer("2UNERNTORMNAWATWA"));
+    assert!(!usable_answer("一A200"));
+    assert!(usable_answer("200"));
+    assert!(usable_answer("3条"));
+    assert_eq!(clean_option("A200%"), "200%");
+    assert_eq!(clean_option("D250%"), "250%");
+    assert_eq!(clean_option("TRTRB100%"), "100%");
+    assert_eq!(clean_answer("3条_"), "3条");
     assert!(!question_formed("止收建工亩比共但的性效田右."));
     assert!(!question_formed("为了身体健康，应该好好休息了"));
     assert!(!question_formed("当前报名人数：1"));
@@ -291,6 +299,8 @@ fn reveal_ocr_junk_is_rejected_or_cleaned() {
     }];
     remember_answer(&mut bank, "世界上第一款喷气式战斗机是：", "Me262TTR", false);
     remember_answer(&mut bank, "当总指挥部达到多少级时，空投间隔时间变为240秒？", "X", false);
+    remember_answer(&mut bank, "辖区事务的找回队列最多可同时保留几条未完成事务?", "2UNERNTORMNAWATWA", false);
+    remember_answer(&mut bank, "指挥官行动力的上限值是多少？", "一A200", false);
     remember_answer(&mut bank, "当前报名人数：1", "i", false);
     assert_eq!(bank.len(), 1);
     assert_eq!(bank[0].answer, "Me262");
@@ -343,6 +353,33 @@ fn cache_keeps_prereveal_options() {
     };
     assert!(!keep_cache(Some(&previous), &revealed));
     assert_eq!(reveal_hit(Some(&previous), "D").unwrap().answer, "大幅降低受到伤害");
+}
+
+#[test]
+fn junk_reveal_keeps_cached_option_text() {
+    let previous = QuizHit {
+        id: 0,
+        version: String::new(),
+        question: String::new(),
+        answer: String::new(),
+        score: 0.0,
+        choice: None,
+        options: vec!["5条".into(), "3条".into(), "1条".into(), "2条".into()],
+        ocr_question: "辖区事务的找回队列最多可同时保留几条未完成事务?".into(),
+        revealed: false,
+        clicks: Vec::new(),
+    };
+    let revealed = QuizHit {
+        revealed: true,
+        answer: "2UNERNTORMNAWATWA".into(),
+        choice: Some("B".into()),
+        options: vec!["5条".into(), "2UNERNTORMNAWATWA".into(), "1条".into(), "2条".into()],
+        ..previous.clone()
+    };
+    assert!(!keep_cache(Some(&previous), &revealed));
+    assert_eq!(reveal_hit(Some(&previous), "B").unwrap().answer, "3条");
+    assert_eq!(reveal_answer_for(Some(&previous), &revealed, Some("B")), "3条");
+    assert!(reveal_answer_for(None, &revealed, Some("B")).is_empty());
 }
 
 #[test]

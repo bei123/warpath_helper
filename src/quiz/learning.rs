@@ -64,13 +64,21 @@ pub(super) fn reveal_hit(cache: Option<&QuizHit>, choice: &str) -> Option<QuizHi
     Some(hit)
 }
 
-pub(super) fn reveal_answer(cache: Option<&QuizHit>, hit: &QuizHit) -> String {
-    if let Some(choice) = hit.choice.as_deref() {
+pub(super) fn reveal_answer_for(cache: Option<&QuizHit>, hit: &QuizHit, choice: Option<&str>) -> String {
+    if let Some(choice) = choice {
         if let Some(revealed) = reveal_hit(cache, choice) {
             return revealed.answer;
         }
+        if let Some(revealed) = reveal_hit(Some(hit), choice) {
+            return revealed.answer;
+        }
     }
-    clean_answer(&hit.answer)
+    let cleaned = clean_answer(&hit.answer);
+    if usable_answer(&cleaned) {
+        cleaned
+    } else {
+        String::new()
+    }
 }
 
 pub(super) fn finish_miss(frame: &Bgr, hit: &QuizHit) {

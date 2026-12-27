@@ -403,3 +403,47 @@ fn live_reputation_options_keep_second_line() {
     assert!(hit.options.iter().any(|option| option.contains("移动") && option.contains("5%")), "{:?}", hit.options);
     assert_eq!(hit.choice.as_deref(), Some("D"), "{:?}", hit.options);
 }
+
+#[test]
+fn short_option_clicks_land_on_card_centers() {
+    let frame = load_bgr(&sample_path(&project_root(), "quiz_short_options.png")).unwrap();
+    let bank = vec![QuizItem {
+        id: 345,
+        version: "learned".into(),
+        question: "辖区事务的找回队列最多可同时保留几条未完成事务?".into(),
+        answer: "3条".into(),
+    }];
+    let hit = recognize(&frame, &bank).unwrap();
+    eprintln!("short options={:?} choice={:?} clicks={:?}", hit.options, hit.choice, hit.clicks);
+    assert_eq!(hit.choice.as_deref(), Some("B"), "{:?}", hit.options);
+    assert_eq!(hit.clicks.len(), 4, "{:?}", hit.clicks);
+    let centers = [(930, 755), (1430, 755), (930, 860), (1430, 860)];
+    for (index, (cx, cy)) in centers.iter().enumerate() {
+        let (x, y) = hit.clicks[index];
+        assert!(
+            (x - cx).abs() <= 80 && (y - cy).abs() <= 28,
+            "option {index} click {:?} should land near card center {:?}",
+            hit.clicks[index],
+            (cx, cy)
+        );
+    }
+    assert!(hit.clicks[1].0 > hit.clicks[0].0 + 300, "B click should stay on the right card {:?}", hit.clicks);
+    assert!(hit.clicks[3].0 > hit.clicks[2].0 + 300, "D click should stay on the right card {:?}", hit.clicks);
+}
+
+#[test]
+fn junk_bank_answer_does_not_block_reveal_learning() {
+    let frame = load_bgr(&sample_path(&project_root(), "quiz_action_reveal.png")).unwrap();
+    let bank = vec![QuizItem {
+        id: 184,
+        version: "learned".into(),
+        question: "指挥官行动力的上限值是多少？".into(),
+        answer: "一A200".into(),
+    }];
+    let hit = recognize(&frame, &bank).unwrap();
+    eprintln!("action q={} ans={} choice={:?} opts={:?} revealed={}", hit.ocr_question, hit.answer, hit.choice, hit.options, hit.revealed);
+    assert!(hit.revealed);
+    assert_eq!(scan_reveal_choice(&frame).as_deref(), Some("A"));
+    assert_ne!(hit.answer, "一A200");
+    assert!(hit.options.iter().any(|option| option.contains("200")), "{:?}", hit.options);
+}
