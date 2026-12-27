@@ -33,6 +33,7 @@ pub struct Host {
     pub hwnd: HWND,
     pub bounds: [i32; 4],
     pub background: Option<BackgroundWindow>,
+    pub background_input: bool,
 }
 
 unsafe impl Send for Host {}
@@ -59,7 +60,7 @@ pub fn set_host(host: Host) {
 
 impl Host {
     pub fn new(hwnd: HWND) -> Result<Self> {
-        let mut host = Self { hwnd, bounds: [0; 4], background: None };
+        let mut host = Self { hwnd, bounds: [0; 4], background: None, background_input: false };
         host.bounds = host.read_geometry()?;
         Ok(host)
     }
@@ -88,7 +89,7 @@ impl Host {
     }
 
     fn live_bounds(&self) -> Result<[i32; 4]> {
-        if self.background.is_some() {
+        if self.background_input {
             return Ok(self.bounds);
         }
         let live = self.geometry()?;
@@ -154,10 +155,12 @@ impl Host {
     }
 
     fn sample(&self, pos: (i32, i32), radius: (i32, i32)) -> Result<Bgr> {
-        if let Some(bg) = &self.background {
-            self.check()?;
-            let frame = bg.frame()?;
-            return Ok(frame.crop_i(pos.0 - radius.0, pos.1 - radius.1, pos.0 + radius.0, pos.1 + radius.1));
+        if self.background_input {
+            if let Some(bg) = &self.background {
+                self.check()?;
+                let frame = bg.frame()?;
+                return Ok(frame.crop_i(pos.0 - radius.0, pos.1 - radius.1, pos.0 + radius.0, pos.1 + radius.1));
+            }
         }
         let bounds = self.live_bounds()?;
         let left = bounds[0] + (pos.0 - radius.0).max(0);
@@ -232,9 +235,11 @@ impl Host {
         if !self.matches_mark(pos, radius, pixels)? {
             bail!("操作区域不匹配，停止");
         }
-        if let Some(bg) = &self.background {
-            self.check()?;
-            return bg.click(pos.0, pos.1);
+        if self.background_input {
+            if let Some(bg) = &self.background {
+                self.check()?;
+                return bg.click(pos.0, pos.1);
+            }
         }
         self.move_checked(pos)?;
         self.check()?;

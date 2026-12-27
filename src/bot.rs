@@ -283,6 +283,18 @@ impl Bot {
                         return Ok(true);
                     }
                     with_host(|h| h.wait(1.4))?;
+                    if key == "base" {
+                        for _ in 0..8 {
+                            let confirm = self.screen(false)?.0;
+                            if confirm.has("attack") || confirm.coords.is_some() {
+                                return Ok(true);
+                            }
+                            with_host(|h| h.wait(0.35))?;
+                        }
+                        let failed = self.capture()?;
+                        self.save_failure(&failed, "base_menu");
+                        bail!("点击后未打开目标进攻菜单，已停止");
+                    }
                     return Ok(true);
                 }
             }

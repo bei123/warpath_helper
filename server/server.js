@@ -6,6 +6,7 @@ const fsp = require('fs/promises');
 const http = require('http');
 const path = require('path');
 const { pipeline } = require('stream/promises');
+const { clientIp } = require('./client-ip');
 
 const OUTBOUND_PROXY = String(process.env.WARPATH_HTTP_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || '').trim();
 if (OUTBOUND_PROXY && process.env.NODE_USE_ENV_PROXY !== '1') {
@@ -559,7 +560,7 @@ async function handle(req, res) {
       ...payload,
       deviceId,
       updatedAt: new Date().toISOString(),
-      ip: req.socket.remoteAddress || '',
+      ip: clientIp(req),
     };
     if (pathname === '/api/device') {
       fs.writeFileSync(path.join(DEVICE_DIR, `${deviceId}.json`), JSON.stringify(record, null, 2));
@@ -572,6 +573,16 @@ async function handle(req, res) {
         ip: record.ip,
         text: text.slice(-200000),
       }, null, 2));
+      const deviceFile = path.join(DEVICE_DIR, `${deviceId}.json`);
+      if (fs.existsSync(deviceFile)) {
+        try {
+          const existing = JSON.parse(fs.readFileSync(deviceFile, 'utf8'));
+          if (existing && typeof existing === 'object') {
+            existing.ip = record.ip;
+            fs.writeFileSync(deviceFile, JSON.stringify(existing, null, 2));
+          }
+        } catch (err) {}
+      }
     }
     return sendJson(res, 200, { ok: true });
   }
@@ -645,7 +656,11 @@ async function main() {
   });
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
+
+module.exports = { clientIp };

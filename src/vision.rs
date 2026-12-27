@@ -44,6 +44,8 @@ pub struct Templates {
     pub levels: Vec<(f32, Gray)>,
 }
 
+pub const DEFAULT_TARGET: &str = "耕耘丶烧歌";
+
 pub struct Vision {
     pub templates: Templates,
     pub target: Option<String>,
@@ -418,9 +420,6 @@ impl Vision {
 
     fn named_target(&self, color: &Bgr, gray: &Gray, state: &mut State, stats: &mut Stats) -> Result<()> {
         state.points.remove("base");
-        if !state.has("selected") {
-            return Ok(());
-        }
         let target = self.target.as_deref().unwrap_or("");
         if let Some(header) = self.find(gray, "commander", None, 0.9, Some(stats), None) {
             let (x, y) = header;

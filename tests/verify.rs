@@ -1,7 +1,7 @@
 use warpath_helper::frame::{decode_bgr, load_bgr};
 use warpath_helper::paths::{project_root, sample_path};
 use warpath_helper::reserve;
-use warpath_helper::vision::{Stats, Vision, full};
+use warpath_helper::vision::{Stats, Vision, DEFAULT_TARGET, full};
 
 fn load(i: u32) -> warpath_helper::frame::Bgr {
     load_bgr(&sample_path(&project_root(), &format!("image({i}).webp"))).unwrap()
@@ -59,4 +59,22 @@ fn named_target_requires_nickname_and_coords() {
     vision.pin = Some("48764,56606".into());
     let menu = vision.inspect(&load(2), &mut Stats::default(), false).unwrap();
     assert!(!menu.has("attack"));
+}
+
+#[test]
+fn default_ocr_finds_low_and_paired_bases() {
+    let mut vision = Vision::load().unwrap();
+    vision.configure_target(DEFAULT_TARGET).unwrap();
+    vision.pin = None;
+
+    let low = load_bgr(&sample_path(&project_root(), "navy_base_low.png")).unwrap();
+    let low_state = vision.inspect(&low, &mut Stats::default(), false).unwrap();
+    assert!(low_state.has("selected"), "{:?}", low_state.points);
+    assert!(low_state.has("base"), "{:?}", low_state.points);
+    assert!(low_state.has("level34"), "{:?}", low_state.points);
+
+    let pair = load_bgr(&sample_path(&project_root(), "navy_base_pair.png")).unwrap();
+    let pair_state = vision.inspect(&pair, &mut Stats::default(), false).unwrap();
+    let base = pair_state.get("base").expect("paired screenshot should keep the named target");
+    assert!((base.0 - 947).abs() <= 3 && (base.1 - 390).abs() <= 3, "{:?}", pair_state.points);
 }

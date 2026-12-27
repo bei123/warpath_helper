@@ -17,7 +17,7 @@ use warpath_helper::host::{
     self, Host, activate_window, ensure_click_access, init_dpi, probe_access, set_host, wait_for_foreground, window_title,
 };
 use warpath_helper::paths::{project_root, sample_path};
-use warpath_helper::vision::{Stats, Vision};
+use warpath_helper::vision::{Stats, Vision, DEFAULT_TARGET};
 use warpath_helper::{elogln, logln};
 
 #[derive(Parser, Debug)]
@@ -181,9 +181,8 @@ fn run() -> Result<()> {
     if args.bg_cursor && !args.background {
         bail!("--bg-cursor 需配合 --background");
     }
-    if let Some(target) = &args.target {
-        vision.configure_target(target)?;
-    }
+    let target = args.target.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(DEFAULT_TARGET);
+    vision.configure_target(target)?;
     if args.keep.is_some_and(|v| v < 0) {
         bail!("预备役下限不能为负数");
     }
@@ -224,17 +223,18 @@ fn run() -> Result<()> {
         bail!("请切到游戏");
     }
     let mut host = Host::new(hwnd)?;
+    let mut bg = BackgroundWindow::new(hwnd)?;
     if args.background {
-        let mut bg = BackgroundWindow::new(hwnd)?;
         bg.sync = args.bg_sync;
         bg.align_cursor = args.bg_cursor;
         if args.bg_cursor {
             logln!("光标辅助模式，3 秒后开始，请勿移动或点击鼠标");
             thread::sleep(Duration::from_secs(3));
         }
-        host.background = Some(bg);
-        host.bounds = [0, 0, host.background.as_ref().unwrap().size.0, host.background.as_ref().unwrap().size.1];
+        host.background_input = true;
+        host.bounds = [0, 0, bg.size.0, bg.size.1];
     }
+    host.background = Some(bg);
     set_host(host);
     let mut bot = Bot::new(vision);
     if let Some(keep) = args.keep {
