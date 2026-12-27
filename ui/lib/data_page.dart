@@ -2,19 +2,10 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'backend.dart';
+import 'deck.dart';
 import 'telemetry.dart';
-
-const _panel = Color(0xFF181C20);
-const _panelRaised = Color(0xFF20262C);
-const _line = Color(0xFF2C343C);
-const _text = Color(0xFFE8E2D6);
-const _muted = Color(0xFF9AA3AD);
-const _gold = Color(0xFFD4A24A);
-const _red = Color(0xFFD36B5A);
-const _logBg = Color(0xFF0C0E10);
 
 enum DataMode { single, multi, all, kvk }
 
@@ -34,7 +25,6 @@ class _DataPageState extends State<DataPage> {
   DateTime _current = _defaultDay();
   DateTime _startDate = _defaultDay();
   DateTime _endDate = _defaultDay();
-  final _logScroll = ScrollController();
   final _runner = BackendRunner();
   final _logs = <String>[];
 
@@ -64,7 +54,6 @@ class _DataPageState extends State<DataPage> {
     _gid.dispose();
     _gids.dispose();
     _output.dispose();
-    _logScroll.dispose();
     super.dispose();
   }
 
@@ -101,10 +90,10 @@ class _DataPageState extends State<DataPage> {
         return Theme(
           data: Theme.of(context).copyWith(
             colorScheme: const ColorScheme.dark(
-              primary: _gold,
-              onPrimary: Color(0xFF1A1408),
-              surface: _panel,
-              onSurface: _text,
+              primary: Deck.accent,
+              onPrimary: Deck.ink,
+              surface: Deck.panel,
+              onSurface: Deck.text,
             ),
           ),
           child: child!,
@@ -124,20 +113,6 @@ class _DataPageState extends State<DataPage> {
         _logs.removeRange(0, _logs.length - 800);
       }
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_logScroll.hasClients) {
-        _logScroll.jumpTo(_logScroll.position.maxScrollExtent);
-      }
-    });
-  }
-
-  Future<void> _copyLogs() async {
-    if (_logs.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: _logs.join('\n')));
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('日志已复制'), duration: Duration(seconds: 1)),
-    );
   }
 
   Future<Map<String, dynamic>?> _runJson(List<String> args) async {
@@ -249,11 +224,16 @@ class _DataPageState extends State<DataPage> {
           return null;
         }
         args.addAll([
-          '--data-mode', 'single',
-          '--gid', '$gid',
-          '--current-date', _ymd(_current),
-          '--start-date', _ymd(_startDate),
-          '--end-date', _ymd(_endDate),
+          '--data-mode',
+          'single',
+          '--gid',
+          '$gid',
+          '--current-date',
+          _ymd(_current),
+          '--start-date',
+          _ymd(_startDate),
+          '--end-date',
+          _ymd(_endDate),
         ]);
       case DataMode.multi:
         final gids = _gids.text.trim();
@@ -266,16 +246,23 @@ class _DataPageState extends State<DataPage> {
           return null;
         }
         args.addAll([
-          '--data-mode', 'multi',
-          '--gids', gids,
-          '--current-date', _ymd(_current),
-          '--start-date', _ymd(_startDate),
-          '--end-date', _ymd(_endDate),
+          '--data-mode',
+          'multi',
+          '--gids',
+          gids,
+          '--current-date',
+          _ymd(_current),
+          '--start-date',
+          _ymd(_startDate),
+          '--end-date',
+          _ymd(_endDate),
         ]);
       case DataMode.all:
         args.addAll([
-          '--data-mode', 'all',
-          '--current-date', _ymd(_current),
+          '--data-mode',
+          'all',
+          '--current-date',
+          _ymd(_current),
         ]);
       case DataMode.kvk:
         final endDay = _season?['end_day'];
@@ -377,7 +364,15 @@ class _DataPageState extends State<DataPage> {
       children: [
         SizedBox(width: 460, child: _buildForm()),
         const SizedBox(width: 16),
-        Expanded(child: _buildLog()),
+        Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SignalBanner(
+              status: _status,
+              detail: '${['单个公会', '多个公会', '全服联盟', '赛季战场'][_mode.index]}   /   Excel 报表',
+              color: _status.contains('失败') ? Deck.danger : Deck.accent),
+          const SizedBox(height: 16),
+          Expanded(child: _buildLog()),
+        ])),
       ],
     );
   }
@@ -385,9 +380,9 @@ class _DataPageState extends State<DataPage> {
   Widget _buildForm() {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: _panel,
+        color: Deck.panel,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _line),
+        border: Border.all(color: Deck.line),
       ),
       child: Column(
         children: [
@@ -395,7 +390,9 @@ class _DataPageState extends State<DataPage> {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
               children: [
-                const Text('分析模式', style: TextStyle(color: _gold, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
+                const Text('分析模式',
+                    style:
+                        TextStyle(color: Deck.accent, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,
@@ -418,7 +415,7 @@ class _DataPageState extends State<DataPage> {
                     padding: EdgeInsets.only(top: 6, bottom: 8),
                     child: Text(
                       '按这一天的公会成员名单做统计。开始/结束日期是战绩区间，可以和名单日期不同。',
-                      style: TextStyle(color: _muted, fontSize: 11.5, height: 1.35),
+                      style: TextStyle(color: Deck.muted, fontSize: 11.5, height: 1.35),
                     ),
                   ),
                 ],
@@ -499,17 +496,17 @@ class _DataPageState extends State<DataPage> {
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('导出该结束日下全部场次', style: TextStyle(color: _text, fontSize: 13.5)),
+                    title: const Text('导出该结束日下全部场次', style: TextStyle(color: Deck.text, fontSize: 13.5)),
                     value: _allServers,
-                    activeColor: _gold,
+                    activeColor: Deck.accent,
                     onChanged: _busy ? null : (v) => setState(() => _allServers = v),
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('计算联盟成员场均', style: TextStyle(color: _text, fontSize: 13.5)),
-                    subtitle: const Text('按 GID 拉取成员数据，较慢', style: TextStyle(color: _muted, fontSize: 11.5)),
+                    title: const Text('计算联盟成员场均', style: TextStyle(color: Deck.text, fontSize: 13.5)),
+                    subtitle: const Text('按 GID 拉取成员数据，较慢', style: TextStyle(color: Deck.muted, fontSize: 11.5)),
                     value: _memberAvg,
-                    activeColor: _gold,
+                    activeColor: Deck.accent,
                     onChanged: _busy || _allServers ? null : (v) => setState(() => _memberAvg = v),
                   ),
                 ],
@@ -528,19 +525,18 @@ class _DataPageState extends State<DataPage> {
                   ],
                 ),
                 const SizedBox(height: 12),
-                Text('状态：$_status', style: const TextStyle(color: _muted, fontSize: 12)),
               ],
             ),
           ),
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-            decoration: const BoxDecoration(border: Border(top: BorderSide(color: _line))),
+            decoration: const BoxDecoration(border: Border(top: BorderSide(color: Deck.line))),
             child: Row(
               children: [
                 Expanded(
                   child: FilledButton(
                     onPressed: _busy ? null : _start,
-                    style: FilledButton.styleFrom(backgroundColor: _gold, foregroundColor: const Color(0xFF1A1408)),
+                    style: FilledButton.styleFrom(backgroundColor: Deck.accent, foregroundColor: Deck.ink),
                     child: Text(_mode == DataMode.all
                         ? '获取全服联盟数据'
                         : _mode == DataMode.kvk
@@ -553,8 +549,8 @@ class _DataPageState extends State<DataPage> {
                   child: FilledButton(
                     onPressed: _busy ? _stop : null,
                     style: FilledButton.styleFrom(
-                      backgroundColor: _busy ? _red : _panelRaised,
-                      foregroundColor: _busy ? Colors.white : _muted,
+                      backgroundColor: _busy ? Deck.danger : Deck.field,
+                      foregroundColor: _busy ? Colors.white : Deck.muted,
                     ),
                     child: const Text('停止'),
                   ),
@@ -578,11 +574,11 @@ class _DataPageState extends State<DataPage> {
       child: InputDecorator(
         decoration: InputDecoration(
           labelText: label,
-          suffixIcon: Icon(Icons.calendar_month, color: _busy ? _muted : _gold),
+          suffixIcon: Icon(Icons.calendar_month, color: _busy ? Deck.muted : Deck.accent),
         ),
         child: Text(
           _displayDay(value),
-          style: TextStyle(color: _busy ? _muted : _text, fontSize: 13.5),
+          style: TextStyle(color: _busy ? Deck.muted : Deck.text, fontSize: 13.5),
         ),
       ),
     );
@@ -601,73 +597,18 @@ class _DataPageState extends State<DataPage> {
                 await _loadSeasons();
               }
             },
-      selectedColor: const Color(0xFF2A2418),
-      labelStyle: TextStyle(color: selected ? _gold : _text),
-      side: BorderSide(color: selected ? _gold : _line),
-      backgroundColor: _panelRaised,
+      selectedColor: Deck.active,
+      labelStyle: TextStyle(color: selected ? Deck.accent : Deck.text),
+      side: BorderSide(color: selected ? Deck.accent : Deck.line),
+      backgroundColor: Deck.field,
     );
   }
 
-  Widget _buildLog() {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: _panel,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _line),
-      ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
-            child: Row(
-              children: [
-                const Flexible(
-                  child: Text(
-                    '分析日志',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: _text, fontSize: 15, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Text('${_logs.length} 行', style: const TextStyle(color: _muted, fontSize: 12)),
-                const Spacer(),
-                TextButton(onPressed: _logs.isEmpty ? null : _copyLogs, child: const Text('复制全部')),
-                TextButton(
-                  onPressed: _logs.isEmpty ? null : () => setState(_logs.clear),
-                  child: const Text('清空'),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: _logBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _line),
-                ),
-                child: _logs.isEmpty
-                    ? const Center(child: Text('还没有日志', style: TextStyle(color: _muted)))
-                    : Scrollbar(
-                        controller: _logScroll,
-                        child: SingleChildScrollView(
-                          controller: _logScroll,
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                          child: SelectableText(
-                            _logs.join('\n'),
-                            style: const TextStyle(fontFamily: 'Consolas', fontSize: 13, height: 1.45, color: Color(0xFFD7DDD4)),
-                          ),
-                        ),
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _buildLog() => EventLog(
+        title: '分析日志',
+        lines: _logs,
+        clear: () => setState(_logs.clear),
+      );
 }
 
 class _ServerChoice {

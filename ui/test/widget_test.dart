@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:warpath_helper_ui/main.dart';
 
@@ -14,7 +15,7 @@ void main() {
     expect(find.text('样例识别'), findsOneWidget);
     expect(find.text('指定轮数'), findsOneWidget);
     expect(find.text('复制全部'), findsOneWidget);
-    expect(find.text('往死里刷！！'), findsOneWidget);
+    expect(find.text('海军行动'), findsOneWidget);
     expect(find.text('数据分析'), findsOneWidget);
     expect(find.text('联盟竞答'), findsOneWidget);
     expect(find.text('蛋糕冲分'), findsOneWidget);
@@ -59,5 +60,38 @@ void main() {
     expect(find.text('开始检测'), findsOneWidget);
     expect(find.text('开始点击'), findsOneWidget);
     expect(find.text('截取高价值'), findsOneWidget);
+  });
+  testWidgets('compact workspace keeps form and filter across navigation', (tester) async {
+    tester.view.physicalSize = const Size(1080, 690);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const WarpathApp());
+    expect(find.text('海军训练与进攻'), findsOneWidget);
+    await tester.enterText(find.widgetWithText(TextField, '筛选日志'), 'no_such_log');
+    await tester.pump();
+    expect(find.text('没有匹配的日志'), findsOneWidget);
+    await tester.tap(find.text('暂停跟随'));
+    await tester.pump();
+    for (final icon in [
+      Icons.query_stats_rounded,
+      Icons.quiz_outlined,
+      Icons.cake_outlined,
+      Icons.directions_boat_outlined
+    ]) {
+      await tester.tap(find.byIcon(icon).first);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+    expect(find.text('跟随最新'), findsOneWidget);
+    expect(find.text('no_such_log'), findsOneWidget);
+    await tester.tap(find.byTooltip('取消筛选'));
+    await tester.pumpAndSettle();
+    expect(find.text('复制全部'), findsOneWidget);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit4);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('蛋糕冲分助手'), findsOneWidget);
   });
 }

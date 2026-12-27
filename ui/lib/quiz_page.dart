@@ -5,16 +5,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'backend.dart';
+import 'deck.dart';
 import 'telemetry.dart';
-
-const _panel = Color(0xFF181C20);
-const _panelRaised = Color(0xFF20262C);
-const _line = Color(0xFF2C343C);
-const _text = Color(0xFFE8E2D6);
-const _muted = Color(0xFF9AA3AD);
-const _gold = Color(0xFFD4A24A);
-const _green = Color(0xFF6FBF8A);
-const _red = Color(0xFFD36B5A);
 
 const _bankUrl = 'https://i.dmzgame.com/warpath/wiki/json/db-dati.json';
 const _learnedUrls = [
@@ -295,9 +287,7 @@ class _QuizPageState extends State<QuizPage> {
         _ocrQuestion = '${row['ocr_question'] ?? ''}';
         _revealed = row['revealed'] == true;
         _options = options is List ? options.map((item) => '$item').toList() : [];
-        _status = _revealed
-            ? '已记录揭晓答案'
-            : (_answer.isEmpty ? '没有匹配到题库，等倒计时结束后会记下正确答案' : '已匹配');
+        _status = _revealed ? '已记录揭晓答案' : (_answer.isEmpty ? '没有匹配到题库，等倒计时结束后会记下正确答案' : '已匹配');
       });
     } catch (_) {}
   }
@@ -322,9 +312,9 @@ class _QuizPageState extends State<QuizPage> {
   Widget _searchPane() {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: _panel,
+        color: Deck.panel,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _line),
+        border: Border.all(color: Deck.line),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
@@ -333,41 +323,48 @@ class _QuizPageState extends State<QuizPage> {
           children: [
             Row(
               children: [
-                const Text('题库', style: TextStyle(color: _gold, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
-                const Spacer(),
-                Text(_status, style: const TextStyle(color: _muted, fontSize: 12)),
+                const Text('题库',
+                    style:
+                        TextStyle(color: Deck.accent, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
+                const SizedBox(width: 14),
+                Expanded(
+                    child: Tooltip(
+                        message: _status,
+                        child: Text(_status,
+                            overflow: TextOverflow.ellipsis, style: const TextStyle(color: Deck.muted, fontSize: 12)))),
+                TextButton.icon(
+                    icon: const Icon(Icons.sync, size: 16),
+                    onPressed: _loading ? null : () => _loadBank(refresh: true),
+                    label: Text(_loading ? '更新中…' : '更新题库')),
               ],
             ),
             const SizedBox(height: 10),
             TextField(
-              controller: _keyword,
-              decoration: const InputDecoration(
-                hintText: '输入题目或答案里的词',
-                prefixIcon: Icon(Icons.search, color: _muted, size: 18),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton(
-                onPressed: _loading ? null : () => _loadBank(refresh: true),
-                child: const Text('更新题库'),
-              ),
-            ),
+                controller: _keyword,
+                decoration: InputDecoration(
+                  hintText: '搜索题目或答案',
+                  prefixIcon: const Icon(Icons.search, color: Deck.muted, size: 18),
+                  suffixIcon: _keyword.text.isEmpty
+                      ? null
+                      : IconButton(tooltip: '清除搜索', icon: const Icon(Icons.close, size: 18), onPressed: _keyword.clear),
+                )),
+            const SizedBox(height: 12),
             Expanded(
               child: _hits.isEmpty
-                  ? const Center(child: Text('没有匹配', style: TextStyle(color: _muted)))
+                  ? const Center(child: Text('没有匹配', style: TextStyle(color: Deck.muted)))
                   : ListView.separated(
                       itemCount: _hits.length,
-                      separatorBuilder: (_, __) => const Divider(color: _line, height: 1),
+                      separatorBuilder: (_, __) => const Divider(color: Deck.line, height: 1),
                       itemBuilder: (context, index) {
                         final item = _hits[index];
                         return ListTile(
                           contentPadding: EdgeInsets.zero,
-                          title: Text(item.question, style: const TextStyle(color: _text, fontSize: 13, height: 1.35)),
+                          title:
+                              Text(item.question, style: const TextStyle(color: Deck.text, fontSize: 13, height: 1.35)),
                           subtitle: Padding(
                             padding: const EdgeInsets.only(top: 4),
-                            child: Text('答案：${item.answer}', style: const TextStyle(color: _gold, fontSize: 13, fontWeight: FontWeight.w700)),
+                            child: Text('答案：${item.answer}',
+                                style: const TextStyle(color: Deck.accent, fontSize: 13, fontWeight: FontWeight.w700)),
                           ),
                           onTap: () {
                             setState(() {
@@ -394,54 +391,90 @@ class _QuizPageState extends State<QuizPage> {
     final labels = ['A', 'B', 'C', 'D'];
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: _panel,
+        color: Deck.panel,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _line),
+        border: Border.all(color: Deck.line),
       ),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('当前题目', style: TextStyle(color: _gold, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
-            const SizedBox(height: 12),
-            Text(
-              _matchedQuestion.isEmpty ? (_ocrQuestion.isEmpty ? '答题只有 20 秒。先点开始抢答，题目一出现就会匹配并点击。题库没有的题会在倒计时结束后记下揭晓答案。' : _ocrQuestion) : _matchedQuestion,
-              style: const TextStyle(color: _text, fontSize: 16, height: 1.4, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              _answer.isEmpty ? '—' : _answer,
-              style: TextStyle(color: _answer.isEmpty ? _muted : _green, fontSize: 28, fontWeight: FontWeight.w800),
-            ),
-            if (_choice.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text('选 $_choice', style: const TextStyle(color: _gold, fontSize: 22, fontWeight: FontWeight.w800)),
-              ),
-            const SizedBox(height: 16),
-            if (_options.isNotEmpty)
-              ...List.generate(_options.length, (index) {
-                final label = index < labels.length ? labels[index] : '$index';
-                final selected = label == _choice;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: selected ? const Color(0xFF2A2418) : _panelRaised,
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: selected ? _gold : _line),
+            if (_matchedQuestion.isEmpty && _ocrQuestion.isEmpty && _answer.isEmpty && _options.isEmpty)
+              Expanded(
+                  child: Center(
+                      child: SingleChildScrollView(
+                          child: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 360),
+                              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                                Container(
+                                    padding: const EdgeInsets.all(20),
+                                    decoration: const BoxDecoration(shape: BoxShape.circle, color: Deck.active),
+                                    child: Icon(_watching ? Icons.radar : Icons.document_scanner_outlined,
+                                        size: 38, color: Deck.accent)),
+                                const SizedBox(height: 20),
+                                Text(_watching ? '正在等待题目' : '等待选择题目',
+                                    style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 12),
+                                const Text('从左侧题库选择题目，或在游戏答题界面点击「识别一次」。',
+                                    textAlign: TextAlign.center, style: TextStyle(color: Deck.muted, height: 1.7)),
+                                const SizedBox(height: 12),
+                                const Text('持续抢答时，未收录的题目会在倒计时结束后记下揭晓答案。',
+                                    textAlign: TextAlign.center, style: TextStyle(color: Deck.muted, height: 1.7)),
+                              ])))))
+            else
+              Expanded(
+                  child: SingleChildScrollView(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('当前题目',
+                    style:
+                        TextStyle(color: Deck.accent, fontSize: 12, fontWeight: FontWeight.w700, letterSpacing: 1.1)),
+                const SizedBox(height: 12),
+                Text(
+                  _matchedQuestion.isEmpty ? _ocrQuestion : _matchedQuestion,
+                  style: const TextStyle(color: Deck.text, fontSize: 16, height: 1.4, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 18),
+                Text(
+                  _answer.isEmpty ? '等待答案' : _answer,
+                  style: TextStyle(
+                      color: _answer.isEmpty ? Deck.muted : Deck.good,
+                      fontSize: _answer.isEmpty ? 16 : 26,
+                      fontWeight: FontWeight.w700),
+                ),
+                if (_choice.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text('选 $_choice',
+                        style: const TextStyle(color: Deck.accent, fontSize: 22, fontWeight: FontWeight.w800)),
                   ),
-                  child: Text('$label  ${_options[index]}', style: TextStyle(color: selected ? _gold : _text, fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
-                );
-              }),
-            const Spacer(),
+                const SizedBox(height: 16),
+                if (_options.isNotEmpty)
+                  ...List.generate(_options.length, (index) {
+                    final label = index < labels.length ? labels[index] : '$index';
+                    final selected = label == _choice;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: selected ? Deck.active : Deck.field,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: selected ? Deck.accent : Deck.line),
+                      ),
+                      child: Text('$label  ${_options[index]}',
+                          style: TextStyle(
+                              color: selected ? Deck.accent : Deck.text,
+                              fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+                    );
+                  }),
+              ]))),
+            const Divider(color: Deck.line),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
-              title: const Text('自动点击答案', style: TextStyle(color: _text, fontSize: 13)),
-              subtitle: const Text('匹配成功后点击游戏里的对应选项', style: TextStyle(color: _muted, fontSize: 12)),
+              title: const Text('自动点击答案', style: TextStyle(color: Deck.text, fontSize: 13)),
+              subtitle: const Text('匹配成功后点击游戏里的对应选项', style: TextStyle(color: Deck.muted, fontSize: 12)),
               value: _autoClick,
-              activeColor: _gold,
+              activeColor: Deck.accent,
               onChanged: _busy ? null : (value) => setState(() => _autoClick = value),
             ),
             const SizedBox(height: 8),
@@ -452,7 +485,9 @@ class _QuizPageState extends State<QuizPage> {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: _button(_watching ? '停止' : '开始抢答', _watching ? Icons.stop : Icons.play_arrow, _watching ? _stop : (_busy ? null : () => _recognize(watch: true)), filled: true, color: _watching ? _red : _gold),
+                  child: _button(_watching ? '停止' : '开始抢答', _watching ? Icons.stop : Icons.play_arrow,
+                      _watching ? _stop : (_busy ? null : () => _recognize(watch: true)),
+                      filled: true, color: _watching ? Deck.danger : Deck.accent),
                 ),
               ],
             ),
@@ -470,14 +505,14 @@ class _QuizPageState extends State<QuizPage> {
         icon: Icon(icon, size: 18),
         label: Text(label),
         style: FilledButton.styleFrom(
-          backgroundColor: filled ? (color ?? _gold) : _panelRaised,
-          foregroundColor: filled ? const Color(0xFF1A1408) : _text,
-          disabledBackgroundColor: _panelRaised,
-          disabledForegroundColor: _muted,
+          backgroundColor: filled ? (color ?? Deck.accent) : Deck.field,
+          foregroundColor: filled ? Deck.ink : Deck.text,
+          disabledBackgroundColor: Deck.field,
+          disabledForegroundColor: Deck.muted,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
-            side: filled ? BorderSide.none : const BorderSide(color: _line),
+            side: filled ? BorderSide.none : const BorderSide(color: Deck.line),
           ),
         ),
       ),

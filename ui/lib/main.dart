@@ -6,23 +6,12 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter/services.dart';
 
 import 'backend.dart';
+import 'deck.dart';
 import 'data_page.dart';
 import 'cake_page.dart';
 import 'quiz_page.dart';
 import 'telemetry.dart';
 import 'update.dart';
-
-const _bg = Color(0xFF101214);
-const _panel = Color(0xFF181C20);
-const _panelRaised = Color(0xFF20262C);
-const _line = Color(0xFF2C343C);
-const _text = Color(0xFFE8E2D6);
-const _muted = Color(0xFF9AA3AD);
-const _gold = Color(0xFFD4A24A);
-const _goldDim = Color(0xFF8C6A2E);
-const _green = Color(0xFF6FBF8A);
-const _red = Color(0xFFD36B5A);
-const _logBg = Color(0xFF0C0E10);
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -35,13 +24,13 @@ class WarpathApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const scheme = ColorScheme.dark(
-      primary: _gold,
-      onPrimary: Color(0xFF1A1408),
-      secondary: _green,
-      surface: _panel,
-      onSurface: _text,
-      error: _red,
-      outline: _line,
+      primary: Deck.accent,
+      onPrimary: Deck.ink,
+      secondary: Deck.good,
+      surface: Deck.panel,
+      onSurface: Deck.text,
+      error: Deck.danger,
+      outline: Deck.line,
     );
     return MaterialApp(
       title: '战火勋章助手',
@@ -56,40 +45,51 @@ class WarpathApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: scheme,
         useMaterial3: true,
-        scaffoldBackgroundColor: _bg,
-        fontFamily: 'Segoe UI',
+        scaffoldBackgroundColor: Deck.bg,
+        fontFamily: 'Microsoft YaHei UI',
+        filledButtonTheme: FilledButtonThemeData(
+            style: FilledButton.styleFrom(
+                minimumSize: const Size(64, 42),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size(64, 42),
+                foregroundColor: Deck.text,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)))),
+        dividerColor: Deck.line,
+        iconTheme: const IconThemeData(color: Deck.muted),
         textTheme: const TextTheme(
           headlineSmall: TextStyle(
-            color: _text,
+            color: Deck.text,
             fontSize: 22,
             fontWeight: FontWeight.w600,
             letterSpacing: 0.4,
           ),
           titleMedium: TextStyle(
-            color: _text,
+            color: Deck.text,
             fontSize: 15,
             fontWeight: FontWeight.w600,
           ),
-          bodyMedium: TextStyle(color: _text, fontSize: 13.5, height: 1.4),
-          bodySmall: TextStyle(color: _muted, fontSize: 12, height: 1.4),
+          bodyMedium: TextStyle(color: Deck.text, fontSize: 13.5, height: 1.4),
+          bodySmall: TextStyle(color: Deck.muted, fontSize: 12, height: 1.4),
         ),
         inputDecorationTheme: InputDecorationTheme(
           filled: true,
-          fillColor: _panelRaised,
+          fillColor: Deck.field,
           hintStyle: const TextStyle(color: Color(0xFF7D868F), fontSize: 12.5),
-          labelStyle: const TextStyle(color: _muted),
+          labelStyle: const TextStyle(color: Deck.muted),
           contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: _line),
+            borderSide: const BorderSide(color: Deck.line),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: _line),
+            borderSide: const BorderSide(color: Deck.line),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
-            borderSide: const BorderSide(color: _gold, width: 1.2),
+            borderSide: const BorderSide(color: Deck.accent, width: 1.2),
           ),
           disabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(10),
@@ -97,8 +97,8 @@ class WarpathApp extends StatelessWidget {
           ),
         ),
         snackBarTheme: SnackBarThemeData(
-          backgroundColor: _panelRaised,
-          contentTextStyle: const TextStyle(color: _text),
+          backgroundColor: Deck.field,
+          contentTextStyle: const TextStyle(color: Deck.text),
           behavior: SnackBarBehavior.floating,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
@@ -116,6 +116,7 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> {
+  final _workspaceFocus = FocusNode();
   int _tab = 0;
   BackendLaunch? _launch;
   String _version = currentAppVersion();
@@ -134,6 +135,7 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    _workspaceFocus.dispose();
     stopTelemetry();
     super.dispose();
   }
@@ -160,7 +162,7 @@ class _HomeShellState extends State<HomeShell> {
       final go = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          backgroundColor: _panel,
+          backgroundColor: Deck.panel,
           title: Text('发现新版本 ${latest.version}'),
           content: Text(latest.notes.isEmpty ? '当前版本 ${result.current}，是否现在更新？' : latest.notes),
           actions: [
@@ -194,15 +196,16 @@ class _HomeShellState extends State<HomeShell> {
           builder: (context, setState) {
             setDialogState = setState;
             return AlertDialog(
-              backgroundColor: _panel,
+              backgroundColor: Deck.panel,
               title: Text(applying ? '正在启动安装程序…' : '正在更新到 ${latest.version}'),
               content: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  LinearProgressIndicator(value: progress <= 0 ? null : progress, color: _gold),
+                  LinearProgressIndicator(value: progress <= 0 ? null : progress, color: Deck.accent),
                   const SizedBox(height: 12),
-                  Text('${(progress * 100).clamp(0, 100).toStringAsFixed(0)}%', style: const TextStyle(color: _muted)),
+                  Text('${(progress * 100).clamp(0, 100).toStringAsFixed(0)}%',
+                      style: const TextStyle(color: Deck.muted)),
                 ],
               ),
             );
@@ -232,111 +235,53 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          _TabButton(label: '往死里刷！！', selected: _tab == 0, onTap: () => setState(() => _tab = 0)),
-                          const SizedBox(width: 8),
-                          _TabButton(label: '数据分析', selected: _tab == 1, onTap: () => setState(() => _tab = 1)),
-                          const SizedBox(width: 8),
-                          _TabButton(label: '联盟竞答', selected: _tab == 2, onTap: () => setState(() => _tab = 2)),
-                          const SizedBox(width: 8),
-                          _TabButton(label: '蛋糕冲分', selected: _tab == 3, onTap: () => setState(() => _tab = 3)),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Text('版本 $_version', style: const TextStyle(color: _muted, fontSize: 12.5)),
-                  const SizedBox(width: 8),
-                  TextButton(
-                    onPressed: _checkingUpdate || _updating ? null : () => _checkUpdate(silent: false),
-                    child: Text(_checkingUpdate ? '检查中' : '检查更新'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
+    final compact = MediaQuery.sizeOf(context).width < 1200;
+    void select(int i) {
+      if (_tab == i) return;
+      _workspaceFocus.requestFocus();
+      setState(() => _tab = i);
+    }
+
+    const digits = [
+      LogicalKeyboardKey.digit1,
+      LogicalKeyboardKey.digit2,
+      LogicalKeyboardKey.digit3,
+      LogicalKeyboardKey.digit4
+    ];
+    final pages = [
+      const ControlPage(),
+      DataPage(launch: _launch),
+      QuizPage(launch: _launch),
+      CakePage(launch: _launch)
+    ];
+    return CallbackShortcuts(
+        bindings: {for (var i = 0; i < 4; i++) SingleActivator(digits[i], control: true): () => select(i)},
+        child: Focus(
+            focusNode: _workspaceFocus,
+            autofocus: true,
+            child: Scaffold(
+                body: SafeArea(
+                    child: Row(children: [
+              WorkspaceRail(
+                  index: _tab,
+                  select: select,
+                  compact: compact,
+                  version: _version,
+                  checking: _checkingUpdate,
+                  update: _checkingUpdate || _updating ? null : () => _checkUpdate(silent: false)),
               Expanded(
-                child: Stack(
-                  children: [
-                    Offstage(
-                      offstage: _tab != 0,
-                      child: TickerMode(
-                        enabled: _tab == 0,
-                        child: const ControlPage(),
-                      ),
-                    ),
-                    Offstage(
-                      offstage: _tab != 1,
-                      child: TickerMode(
-                        enabled: _tab == 1,
-                        child: DataPage(launch: _launch),
-                      ),
-                    ),
-                    Offstage(
-                      offstage: _tab != 2,
-                      child: TickerMode(
-                        enabled: _tab == 2,
-                        child: QuizPage(launch: _launch),
-                      ),
-                    ),
-                    Offstage(
-                      offstage: _tab != 3,
-                      child: TickerMode(
-                        enabled: _tab == 3,
-                        child: CakePage(launch: _launch),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _TabButton extends StatelessWidget {
-  const _TabButton({required this.label, required this.selected, required this.onTap});
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: selected ? const Color(0xFF2A2418) : _panel,
-      borderRadius: BorderRadius.circular(10),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: selected ? _gold : _line),
-          ),
-          child: Text(
-            label,
-            style: TextStyle(color: selected ? _gold : _text, fontWeight: FontWeight.w600),
-          ),
-        ),
-      ),
-    );
+                  child: Padding(
+                      padding: EdgeInsets.all(compact ? 16 : 24),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        PageHeading(index: _tab, ready: _launch != null),
+                        const SizedBox(height: 18),
+                        Expanded(
+                            child: IndexedStack(index: _tab, sizing: StackFit.expand, children: [
+                          for (var i = 0; i < pages.length; i++)
+                            TickerMode(enabled: _tab == i, child: ExcludeFocus(excluding: _tab != i, child: pages[i]))
+                        ]))
+                      ])))
+            ])))));
   }
 }
 
@@ -353,7 +298,6 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
   final _target = TextEditingController();
   final _rounds = TextEditingController(text: '1');
   final _keep = TextEditingController();
-  final _logScroll = ScrollController();
   final _runner = BackendRunner();
   final _logs = <String>[];
 
@@ -378,7 +322,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
       _append('未找到 warpath_helper.exe。开发时请先 cargo build --release，发行包请确认后端和界面在同一目录');
       _status = '后端缺失';
     } else {
-      _append('后端 ${_launch!.executable.path}');
+      _append('后端已就绪。首次使用可先运行「样例识别」，无需打开游戏。');
     }
   }
 
@@ -396,7 +340,6 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     _target.dispose();
     _rounds.dispose();
     _keep.dispose();
-    _logScroll.dispose();
     super.dispose();
   }
 
@@ -412,11 +355,6 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
       _logs.add(line);
       if (_logs.length > 800) {
         _logs.removeRange(0, _logs.length - 800);
-      }
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_logScroll.hasClients) {
-        _logScroll.jumpTo(_logScroll.position.maxScrollExtent);
       }
     });
   }
@@ -540,11 +478,11 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
       context: context,
       builder: (context) {
         return AlertDialog(
-          backgroundColor: _panel,
-          title: const Text('需要管理员权限', style: TextStyle(color: _text)),
+          backgroundColor: Deck.panel,
+          title: const Text('需要管理员权限', style: TextStyle(color: Deck.text)),
           content: const Text(
             '游戏当前以管理员权限运行，助手没有同样权限，所以无法点击。可以关闭游戏和启动器后用普通权限重开，或以管理员身份重新启动助手。',
-            style: TextStyle(color: _muted, height: 1.45),
+            style: TextStyle(color: Deck.muted, height: 1.45),
           ),
           actions: [
             TextButton(
@@ -586,58 +524,42 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
 
   String _psQuote(String value) => "'${value.replaceAll("'", "''")}'";
 
-  Future<void> _copyLogs() async {
-    if (_logs.isEmpty) {
-      return;
-    }
-    await Clipboard.setData(ClipboardData(text: _logs.join('\n')));
-    if (!mounted) {
-      return;
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('日志已复制'), duration: Duration(seconds: 1)),
-    );
-  }
-
   Color get _statusColor {
     if (_launch == null || _status == '启动失败' || _status == '后端缺失') {
-      return _red;
+      return Deck.danger;
     }
     if (_busy) {
-      return _gold;
+      return Deck.accent;
     }
     if (_status.startsWith('失败') || _status.startsWith('启动失败')) {
-      return _red;
+      return Deck.danger;
     }
     if (_status.startsWith('已停止')) {
-      return _muted;
+      return Deck.muted;
     }
-    return _green;
+    return Deck.good;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _Header(
-          status: _status,
-          statusColor: _statusColor,
-          backendReady: _launch != null,
-        ),
-        const SizedBox(height: 18),
-        Expanded(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(width: 408, child: _buildForm()),
-              const SizedBox(width: 16),
-              Expanded(child: _buildLog()),
-            ],
-          ),
-        ),
-      ],
-    );
+    final mode = switch (_mode) {
+      RunMode.inspect => '只识别',
+      RunMode.rounds => '指定轮数',
+      RunMode.loop => '持续循环',
+    };
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(width: 414, child: _buildForm()),
+      const SizedBox(width: 16),
+      Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SignalBanner(
+            status: _status,
+            color: _statusColor,
+            detail: '$mode   /   ${_background ? '后台模式' : '前台模式'}   /   ${_manual ? '手动选取' : '自动定位'}'),
+        const SizedBox(height: 16),
+        Expanded(child: _buildLog())
+      ]))
+    ]);
   }
 
   Widget _buildForm() {
@@ -649,7 +571,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
                 children: [
-                  const _SectionLabel('任务'),
+                  const _SectionLabel('任务模式'),
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -676,15 +598,16 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  TextField(
-                    controller: _rounds,
-                    enabled: !_busy && _mode == RunMode.rounds,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                    decoration: const InputDecoration(labelText: '轮数'),
-                  ),
+                  if (_mode == RunMode.rounds)
+                    TextField(
+                      controller: _rounds,
+                      enabled: !_busy && _mode == RunMode.rounds,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(labelText: '轮数'),
+                    ),
                   const SizedBox(height: 14),
-                  const _SectionLabel('目标'),
+                  const _SectionLabel('目标与兵力'),
                   const SizedBox(height: 8),
                   TextField(
                     controller: _target,
@@ -706,7 +629,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: 14),
-                  const _SectionLabel('选项'),
+                  const _SectionLabel('执行选项'),
                   const SizedBox(height: 4),
                   _ToggleRow(
                     title: '手动点选目标',
@@ -734,22 +657,24 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
                       }
                     }),
                   ),
-                  _ToggleRow(
-                    title: '同步窗口消息',
-                    value: _bgSync,
-                    enabled: !_busy && _background,
-                    onChanged: (v) => setState(() => _bgSync = v),
-                  ),
-                  _ToggleRow(
-                    title: '后台点击时对齐光标',
-                    value: _bgCursor,
-                    enabled: !_busy && _background,
-                    onChanged: (v) => setState(() => _bgCursor = v),
-                  ),
+                  if (_background)
+                    _ToggleRow(
+                      title: '同步窗口消息',
+                      value: _bgSync,
+                      enabled: !_busy && _background,
+                      onChanged: (v) => setState(() => _bgSync = v),
+                    ),
+                  if (_background)
+                    _ToggleRow(
+                      title: '后台点击时对齐光标',
+                      value: _bgCursor,
+                      enabled: !_busy && _background,
+                      onChanged: (v) => setState(() => _bgCursor = v),
+                    ),
                   const SizedBox(height: 10),
                   const Text(
                     '开始后会自动查找游戏窗口。前台若未能自动切换，请在 5 秒内点一下游戏。运行中按住 F10 或点停止都会结束。',
-                    style: TextStyle(color: _muted, fontSize: 12, height: 1.4),
+                    style: TextStyle(color: Deck.muted, fontSize: 12, height: 1.4),
                   ),
                 ],
               ),
@@ -758,7 +683,7 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
             decoration: const BoxDecoration(
-              border: Border(top: BorderSide(color: _line)),
+              border: Border(top: BorderSide(color: Deck.line)),
             ),
             child: Column(
               children: [
@@ -769,8 +694,8 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
                         label: '开始',
                         icon: Icons.play_arrow_rounded,
                         filled: true,
-                        color: _gold,
-                        foreground: const Color(0xFF1A1408),
+                        color: Deck.accent,
+                        foreground: Deck.ink,
                         onPressed: _busy ? null : () => _start(),
                       ),
                     ),
@@ -780,8 +705,8 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
                         label: '停止',
                         icon: Icons.stop_rounded,
                         filled: true,
-                        color: _busy ? _red : _panelRaised,
-                        foreground: _busy ? Colors.white : _muted,
+                        color: _busy ? Deck.danger : Deck.field,
+                        foreground: _busy ? Colors.white : Deck.muted,
                         onPressed: _busy ? _stop : null,
                       ),
                     ),
@@ -815,133 +740,11 @@ class _ControlPageState extends State<ControlPage> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildLog() {
-    return _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 14, 10, 10),
-            child: Row(
-              children: [
-                const Text('运行日志', style: TextStyle(color: _text, fontSize: 15, fontWeight: FontWeight.w600)),
-                const SizedBox(width: 10),
-                Text(
-                  '${_logs.length} 行',
-                  style: const TextStyle(color: _muted, fontSize: 12),
-                ),
-                const Spacer(),
-                TextButton(
-                  onPressed: _logs.isEmpty ? null : _copyLogs,
-                  child: const Text('复制全部'),
-                ),
-                TextButton(
-                  onPressed: _logs.isEmpty ? null : () => setState(_logs.clear),
-                  child: const Text('清空'),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: _logBg,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: _line),
-                ),
-                child: _logs.isEmpty
-                    ? const Center(
-                        child: Text('还没有日志', style: TextStyle(color: _muted)),
-                      )
-                    : Scrollbar(
-                        controller: _logScroll,
-                        child: SingleChildScrollView(
-                          controller: _logScroll,
-                          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                          child: SelectableText(
-                            _logs.join('\n'),
-                            style: const TextStyle(
-                              fontFamily: 'Consolas',
-                              fontSize: 13,
-                              height: 1.45,
-                              color: Color(0xFFD7DDD4),
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Header extends StatelessWidget {
-  const _Header({
-    required this.status,
-    required this.statusColor,
-    required this.backendReady,
-  });
-
-  final String status;
-  final Color statusColor;
-  final bool backendReady;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 38,
-          height: 38,
-          decoration: BoxDecoration(
-            color: const Color(0xFF2A2418),
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: _goldDim),
-          ),
-          child: const Icon(Icons.military_tech_outlined, color: _gold, size: 22),
-        ),
-        const SizedBox(width: 12),
-        const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('战火勋章助手', style: TextStyle(color: _text, fontSize: 22, fontWeight: FontWeight.w600, letterSpacing: 0.4)),
-            SizedBox(height: 2),
-            Text('海军训练与进攻控制台', style: TextStyle(color: _muted, fontSize: 12)),
-          ],
-        ),
-        const SizedBox(width: 16),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: statusColor.withOpacity(0.12),
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: statusColor.withOpacity(0.45)),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(color: statusColor, shape: BoxShape.circle),
-              ),
-              const SizedBox(width: 7),
-              Text(status, style: TextStyle(color: statusColor, fontSize: 12.5, fontWeight: FontWeight.w600)),
-            ],
-          ),
-        ),
-        const Spacer(),
-        Text(
-          backendReady ? 'Rust 后端已连接' : '后端未就绪',
-          style: TextStyle(color: backendReady ? _muted : _red, fontSize: 12.5),
-        ),
-      ],
-    );
-  }
+  Widget _buildLog() => EventLog(
+        title: '运行日志',
+        lines: _logs,
+        clear: () => setState(_logs.clear),
+      );
 }
 
 class _Panel extends StatelessWidget {
@@ -953,9 +756,9 @@ class _Panel extends StatelessWidget {
   Widget build(BuildContext context) {
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: _panel,
+        color: Deck.panel,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: _line),
+        border: Border.all(color: Deck.line),
       ),
       child: child,
     );
@@ -972,7 +775,7 @@ class _SectionLabel extends StatelessWidget {
     return Text(
       text,
       style: const TextStyle(
-        color: _gold,
+        color: Deck.accent,
         fontSize: 12,
         fontWeight: FontWeight.w700,
         letterSpacing: 1.1,
@@ -998,7 +801,7 @@ class _ModeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     return Expanded(
       child: Material(
-        color: selected ? const Color(0xFF2A2418) : _panelRaised,
+        color: selected ? Deck.active : Deck.field,
         borderRadius: BorderRadius.circular(10),
         child: InkWell(
           onTap: enabled ? onTap : null,
@@ -1008,16 +811,16 @@ class _ModeTile extends StatelessWidget {
             alignment: Alignment.center,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: selected ? _gold : _line),
+              border: Border.all(color: selected ? Deck.accent : Deck.line),
             ),
             child: Text(
               label,
               style: TextStyle(
                 color: !enabled
-                    ? _muted
+                    ? Deck.muted
                     : selected
-                        ? _gold
-                        : _text,
+                        ? Deck.accent
+                        : Deck.text,
                 fontSize: 13,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               ),
@@ -1056,19 +859,18 @@ class _ToggleRow extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: TextStyle(color: enabled ? _text : _muted, fontSize: 13.5),
+                  style: TextStyle(color: enabled ? Deck.text : Deck.muted, fontSize: 13.5),
                 ),
-                if (subtitle != null)
-                  Text(subtitle!, style: const TextStyle(color: _muted, fontSize: 11.5)),
+                if (subtitle != null) Text(subtitle!, style: const TextStyle(color: Deck.muted, fontSize: 11.5)),
               ],
             ),
           ),
           Switch(
             value: value,
             onChanged: enabled ? onChanged : null,
-            activeColor: _gold,
-            inactiveThumbColor: _muted,
-            inactiveTrackColor: _panelRaised,
+            activeColor: Deck.accent,
+            inactiveThumbColor: Deck.muted,
+            inactiveTrackColor: Deck.field,
           ),
         ],
       ),
@@ -1096,8 +898,8 @@ class _ActionButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
-    final bg = filled ? (color ?? _gold) : _panelRaised;
-    final fg = foreground ?? (filled ? const Color(0xFF1A1408) : _text);
+    final bg = filled ? (color ?? Deck.accent) : Deck.field;
+    final fg = foreground ?? (filled ? Deck.ink : Deck.text);
     return SizedBox(
       height: 42,
       child: FilledButton.icon(
@@ -1105,14 +907,14 @@ class _ActionButton extends StatelessWidget {
         icon: Icon(icon, size: 18),
         label: Text(label),
         style: FilledButton.styleFrom(
-          backgroundColor: enabled ? bg : _panelRaised,
-          foregroundColor: enabled ? fg : _muted,
-          disabledBackgroundColor: _panelRaised,
-          disabledForegroundColor: _muted,
+          backgroundColor: enabled ? bg : Deck.field,
+          foregroundColor: enabled ? fg : Deck.muted,
+          disabledBackgroundColor: Deck.field,
+          disabledForegroundColor: Deck.muted,
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(10),
-            side: filled ? BorderSide.none : const BorderSide(color: _line),
+            side: filled ? BorderSide.none : const BorderSide(color: Deck.line),
           ),
         ),
       ),

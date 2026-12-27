@@ -3,132 +3,148 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>战火勋章助手管理</title>
-  <link rel="stylesheet" href="style.css">
+  <title>战火勋章助手 · 管理中心</title>
+  <link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
-  <a class="skip-link" href="#main">跳到主要内容</a>
-  <div id="app" v-cloak>
-    <header class="topbar">
-      <div>
-        <p class="eyebrow">战火勋章助手</p>
-        <h1>设备与运行日志</h1>
-      </div>
-      <div class="topbar-actions" v-if="authed">
-        <button type="button" class="ghost" @click="refresh" :disabled="loading">{{ loading ? '刷新中' : '刷新' }}</button>
-        <button type="button" class="ghost" @click="logout">退出</button>
-      </div>
-    </header>
-
-    <main id="main">
-      <section v-if="!authed" class="login-card" aria-labelledby="login-title">
-        <h2 id="login-title">输入管理口令</h2>
-        <p>查看已上报的硬件信息、运行日志和未命中截图。</p>
-        <form @submit.prevent="login">
-          <label for="token">管理口令</label>
-          <input id="token" v-model="tokenInput" type="password" autocomplete="current-password" required>
-          <p v-if="loginError" class="error" role="alert">{{ loginError }}</p>
-          <button type="submit" :disabled="loading">{{ loading ? '验证中' : '进入' }}</button>
-        </form>
-      </section>
-
-      <template v-else>
-        <section class="stats" aria-label="上报概况">
-          <article>
-            <span>设备</span>
-            <strong>{{ devices.length }}</strong>
-          </article>
-          <article>
-            <span>日志</span>
-            <strong>{{ logs.length }}</strong>
-          </article>
-          <article>
-            <span>未命中</span>
-            <strong>{{ misses.length }}</strong>
-          </article>
-        </section>
-
-        <div class="toolbar">
-          <label class="search">
-            <span>筛选</span>
-            <input v-model.trim="query" type="search" placeholder="设备 ID、主机名、版本">
-          </label>
-          <nav class="tabs" aria-label="管理分类">
-            <button type="button" :aria-pressed="tab === 'devices'" :class="{ active: tab === 'devices' }" @click="tab = 'devices'">设备</button>
-            <button type="button" :aria-pressed="tab === 'logs'" :class="{ active: tab === 'logs' }" @click="tab = 'logs'">日志</button>
-            <button type="button" :aria-pressed="tab === 'misses'" :class="{ active: tab === 'misses' }" @click="tab = 'misses'">未命中截图</button>
-          </nav>
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="anchor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><path d="M12 8v13M8 11h8M2 14q10 14 20 0M2 18v-4h4m12 0h4v4"/></symbol>
+  <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
+  <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
+  <symbol id="image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="9" cy="9" r="2"/><path d="m4 18 5-4 3 2 5-6 4 4"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 7M20 4v6h-6"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V3H3v12h2"/></symbol>
+  <symbol id="exit" viewBox="0 0 24 24"><path d="M10 4H3v16h7m-1-8h12m-5-5 5 5-5 5"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+</svg>
+<div id="app" v-cloak>
+  <main class="gate" v-if="!token">
+    <form class="login" @submit.prevent="load(input.trim())">
+      <svg class="logo"><use href="#anchor"/></svg><small>WARPATH / ADMIN</small>
+      <h1>战火勋章助手</h1><p>登录管理中心，查看设备、日志和竞答记录。</p>
+      <label>管理口令<input type="password" v-model="input" autocomplete="current-password" required autofocus></label>
+      <p class="error" v-if="error" role="alert">{{ error }}</p>
+      <button class="primary" :disabled="loading || !input.trim()">{{ loading ? '正在验证…' : '进入管理中心' }}</button>
+    </form>
+  </main>
+  <div class="layout" v-else>
+    <aside>
+      <div class="brand"><svg class="logo"><use href="#anchor"/></svg><div>战火勋章助手<small>WARPATH / ADMIN</small></div></div>
+      <nav aria-label="管理分类">
+        <button v-for="t in tabs" :key="t.id" :aria-pressed="tab===t.id" @click="go(t.id)">
+          <svg><use :href="'#'+t.icon"/></svg>{{ t.name }}<b>{{ totals[t.id] }}</b>
+        </button>
+      </nav>
+      <button class="logout" @click="logout"><svg><use href="#exit"/></svg>退出登录</button>
+    </aside>
+    <main class="workspace">
+      <header><div><h1>{{ current.name }}</h1><p>{{ current.hint }}</p></div>
+        <div class="actions">
+          <span class="sync">上次刷新 {{ updated }}</span>
+          <button :disabled="loading" @click="load(token)"><svg><use href="#refresh"/></svg>{{ loading?'刷新中':'刷新' }}</button>
         </div>
-
-        <p v-if="loadError" class="error" role="alert">{{ loadError }}</p>
-
-        <section v-if="tab === 'devices'" class="panel" aria-labelledby="devices-title">
-          <h2 id="devices-title">设备</h2>
-          <p v-if="!filteredDevices.length" class="empty">还没有数据</p>
-          <article v-for="item in filteredDevices" :key="item.deviceId" class="card">
-            <button type="button" class="card-head" @click="toggleDevice(item.deviceId)" :aria-expanded="openedDevice === item.deviceId">
-              <div>
-                <strong>{{ hardwareValue(item, 'hostname') || item.deviceId }}</strong>
-                <p>{{ item.deviceId }} · {{ item.appVersion || '未知版本' }}</p>
-              </div>
-              <time :datetime="item.updatedAt">{{ formatTime(item.updatedAt) }}</time>
-            </button>
-            <dl class="meta">
-              <div><dt>系统</dt><dd>{{ hardwareValue(item, 'os') || '-' }}</dd></div>
-              <div><dt>CPU</dt><dd>{{ hardwareValue(item, 'cpu') || '-' }}</dd></div>
-              <div><dt>内存</dt><dd>{{ formatRam(item) }}</dd></div>
-              <div><dt>IP</dt><dd>{{ item.ip || '-' }}</dd></div>
-            </dl>
-            <pre v-if="openedDevice === item.deviceId">{{ pretty(item.hardware || item) }}</pre>
-          </article>
-        </section>
-
-        <section v-else-if="tab === 'logs'" class="panel" aria-labelledby="logs-title">
-          <h2 id="logs-title">日志</h2>
-          <p v-if="!filteredLogs.length" class="empty">还没有数据</p>
-          <article v-for="item in filteredLogs" :key="item.deviceId" class="card">
-            <header class="card-head static">
-              <div>
-                <strong>{{ item.deviceId }}</strong>
-                <p>{{ item.appVersion || '未知版本' }}</p>
-              </div>
-              <time :datetime="item.updatedAt">{{ formatTime(item.updatedAt) }}</time>
-            </header>
-            <pre>{{ item.text || '没有日志内容' }}</pre>
-          </article>
-        </section>
-
-        <section v-else class="panel" aria-labelledby="misses-title">
-          <h2 id="misses-title">未命中截图</h2>
-          <p v-if="!filteredMisses.length" class="empty">还没有数据</p>
-          <div class="miss-grid">
-            <article
-              v-for="item in filteredMisses"
-              :key="item.deviceId + '/' + item.name"
-              class="card miss-card"
-              :data-miss-key="missKey(item)"
-            >
-              <header class="card-head static">
-                <div>
-                  <strong>{{ item.name }}</strong>
-                  <p>{{ item.deviceId }} · {{ formatSize(item.size) }}</p>
-                </div>
-                <time :datetime="item.updatedAt">{{ formatTime(item.updatedAt) }}</time>
-              </header>
-              <a v-if="missUrls[missKey(item)]" :href="missUrls[missKey(item)]" target="_blank" rel="noopener">
-                <img v-if="isPng(item)" :src="missUrls[missKey(item)]" :alt="item.deviceId + ' 的未命中截图 ' + item.name">
-                <span v-else>打开文本</span>
-              </a>
-              <button v-else-if="!isPng(item)" type="button" class="ghost" @click="openMiss(item)">打开文本</button>
-              <p v-else-if="missFailed[missKey(item)]" class="error">截图加载失败</p>
-              <p v-else class="empty">{{ missLoading[missKey(item)] ? '正在加载截图' : '滚动到此处后加载截图' }}</p>
-            </article>
+      </header>
+      <p class="error" v-if="error" role="alert">{{ error }}</p>
+      <section v-if="tab==='devices'" class="metrics" aria-label="数据概览">
+        <button v-for="t in tabs" :key="t.id" @click="go(t.id)">
+          <svg><use :href="'#'+t.icon"/></svg>
+          <div>{{ {devices:'上报设备',logs:'日志行数',misses:'竞答文件'}[t.id] }}<strong>{{ totals[t.id].toLocaleString() }}</strong></div>
+          <span>{{ t.id==='devices'?versions.length+' 个版本':t.id==='logs'?logs.length+' 份快照':'查看文件' }}</span>
+        </button>
+      </section>
+      <section class="panel">
+        <div class="tools">
+          <label class="search"><svg><use href="#search"/></svg>
+            <input type="search" v-model="query" :placeholder="{devices:'搜索主机名、设备 ID、系统、IP 或 CPU', logs:'搜索日志内容、设备或版本',misses:'搜索文件名或设备'}[tab]" aria-label="搜索">
+          </label>
+          <select v-if="tab==='devices'" v-model="version" aria-label="客户端版本">
+            <option value="">全部版本</option><option v-for="v in versions" :value="v">{{ v }}</option>
+          </select>
+          <select v-else v-model="device" aria-label="筛选设备">
+            <option value="">全部设备</option><option v-for="id in deviceIds" :value="id">{{ label(id) }}</option>
+          </select>
+          <select v-if="tab==='misses'" v-model="kind" aria-label="文件类型">
+            <option value="">全部文件</option><option value=".png">截图</option><option value=".txt">文本</option>
+          </select>
+          <button class="plain" @click="reset">重置</button>
+          <button v-if="tab==='logs'" class="primary" :disabled="!filtered.length" @click="exportLogs"><svg><use href="#download"/></svg>导出结果</button>
+        </div>
+        <div v-if="tab==='logs'" class="logtools">
+          <div class="levels"><button v-for="(name,key) in levels" :aria-pressed="key===level" @click="level=key">
+            <i v-if="key!=='all'" :class="key"></i>{{ name }} <b>{{ counts[key] }}</b>
+          </button></div>
+          <div class="actions">
+            <label><input v-model="wrap" type="checkbox">自动换行</label>
+            <label><input v-model="auto" type="checkbox">30 秒刷新</label>
+            <button class="plain" @click="newest=!newest">{{ newest?'最新在前 ↓':'最早在前 ↑' }}</button>
           </div>
-        </section>
-      </template>
+        </div>
+        <div class="body" ref="body" :key="tab">
+          <div class="empty" v-if="!visible.length">
+            <svg><use :href="'#'+current.icon"/></svg>
+            <strong>{{ totals[tab]?'没有符合条件的记录':'暂无上报数据' }}</strong>
+            <button v-if="totals[tab]" @click="reset">清除筛选</button>
+          </div>
+          <table v-else-if="tab==='devices'" class="devices">
+            <thead><tr><th>设备 / 标识</th><th>版本</th><th>系统 / 处理器</th><th>内存</th><th>来源 IP</th><th>最后上报</th><th>操作</th></tr></thead>
+            <tbody><tr v-for="d in visible" :key="d.deviceId">
+              <td><button class="link cut" @click="show(d)" :title="hostname(d)">{{ hostname(d) }}</button>
+                <small class="cut" :title="d.deviceId">{{ d.deviceId }}</small></td>
+              <td><span class="badge">{{ d.appVersion || '—' }}</span></td>
+              <td><div class="cut" :title="d.hardware?.os">{{ d.hardware?.os || '—' }}</div><small class="cut" :title="d.hardware?.cpu">{{ d.hardware?.cpu || '—' }}</small></td>
+              <td>{{ ram(d) }}</td><td class="mono">{{ d.ip || '—' }}</td><td>{{ time(d.updatedAt) }}</td>
+              <td><button class="link" @click="go('logs',d.deviceId)">日志</button><button class="link" @click="show(d)">详情</button></td>
+            </tr></tbody>
+          </table>
+          <table v-else-if="tab==='logs'" class="logs">
+            <thead><tr><th>时间</th><th>设备 / 版本</th><th>级别</th><th>日志内容</th><th>复制</th></tr></thead>
+            <tbody><tr v-for="r in visible" :key="r.key">
+              <td class="mono" :title="r.time || '没有时间戳，按上报时间或上一行排列'">{{ r.time.slice(11,23)||'—' }}<small>{{ r.time.slice(0,10) }}</small></td>
+              <td><button class="link cut" :title="label(r.deviceId)" @click="device=r.deviceId">{{ hostname(r) }}</button><small class="cut" :title="r.deviceId">{{ r.version || '—' }} · {{ r.deviceId }}</small></td>
+              <td><span class="badge" :class="r.level">{{levels[r.level]}}</span></td>
+              <td><div class="message mono" :class="{nowrap:!wrap}"><template v-for="(part,i) in parts(r.text,query.trim())"><mark v-if="i%2">{{part}}</mark><template v-else>{{part}}</template></template></div></td>
+              <td><button class="plain" title="复制这一行" aria-label="复制这一行" @click="copy(format(r))"><svg><use href="#copy"/></svg></button></td>
+            </tr></tbody>
+          </table>
+          <div v-else class="gallery">
+            <button v-for="f in visible" :key="key(f)" @click="openMiss(f)">
+              <span class="thumb">
+                <img v-if="previews[key(f)]?.url" :src="previews[key(f)].url" :alt="f.name">
+                <span v-else>{{ !png(f)?'TXT · 查看文本':previews[key(f)]?.failed?'加载失败，点击重试':'正在加载…' }}</span>
+              </span>
+              <strong class="cut" :title="f.name">{{f.name}}</strong><small class="cut">{{hostname(f)}} · {{time(f.updatedAt)}}</small>
+            </button>
+          </div>
+        </div>
+        <footer>
+          <span>共 {{ filtered.length }} {{ tab==='logs'?'行':'条' }}</span>
+          <div class="actions"><button :disabled="page===1" @click="page--">上一页</button>{{ page }} / {{ pages }}
+            <button :disabled="page===pages" @click="page++">下一页</button></div>
+        </footer>
+      </section>
     </main>
+    <dialog ref="modal" @close="detail=null" @click.self="close">
+      <section v-if="detail">
+        <header><h2>{{detail.name || hostname(detail)}}</h2><button @click="close">关闭</button></header>
+        <p>{{detail.deviceId}} · {{time(detail.updatedAt)}}</p>
+        <template v-if="tab==='devices'">
+          <div class="actions"><button @click="go('logs',detail.deviceId)">查看运行日志</button><button @click="go('misses',detail.deviceId)">查看竞答记录</button></div>
+          <pre>{{JSON.stringify(detail,null,2)}}</pre>
+        </template>
+        <template v-else>
+          <p>{{ (detail.size/1024).toFixed(1) }} KB</p>
+          <a v-if="png(detail)" :href="previews[key(detail)]?.url" target="_blank" rel="noopener"><img :src="previews[key(detail)]?.url" :alt="detail.name"></a>
+          <button v-else-if="previews[key(detail)]?.failed" @click="preview(detail)">加载失败，点击重试</button>
+          <pre v-else>{{previews[key(detail)]?.text ?? '正在读取…'}}</pre>
+        </template>
+      </section>
+    </dialog>
+    <div v-if="toast" class="toast" role="status">{{ toast }}</div>
   </div>
-  <script src="vue.global.prod.js"></script>
-  <script src="app.js?v=2"></script>
+</div>
+<script src="vue.global.prod.js"></script>
+<script src="log-view.js?v=3"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

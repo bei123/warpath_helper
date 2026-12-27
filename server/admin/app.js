@@ -1,289 +1,200 @@
-(function () {
-  const TOKEN_KEY = 'warpath_admin_token';
-  const REQUEST_TIMEOUT_MS = 15000;
-  const PREVIEW_TIMEOUT_MS = 30000;
-  const PREVIEW_CONCURRENCY = 3;
-
-  function apiBase() {
-    const path = location.pathname || '/';
-    const index = path.lastIndexOf('/admin');
-    if (index < 0) return '/';
-    const base = path.slice(0, index);
-    return (base || '') + '/';
-  }
-
-  function formatTime(value) {
-    if (!value) return '-';
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return String(value);
-    return date.toLocaleString('zh-CN', { hour12: false });
-  }
-
-  function formatSize(bytes) {
-    const size = Number(bytes) || 0;
-    if (size < 1024) return size + ' B';
-    if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KB';
-    return (size / (1024 * 1024)).toFixed(1) + ' MB';
-  }
-
-  function formatRam(item) {
-    const bytes = Number(item && item.hardware && item.hardware.ramBytes);
-    if (!bytes) return '-';
-    return (bytes / (1024 * 1024 * 1024)).toFixed(1) + ' GB';
-  }
-
-  async function fetchWithTimeout(url, options, timeoutMs) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      return await fetch(url, { ...options, signal: controller.signal });
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  Vue.createApp({
-    data() {
-      return {
-        token: sessionStorage.getItem(TOKEN_KEY) || '',
-        tokenInput: '',
-        authed: false,
-        loading: false,
-        loginError: '',
-        loadError: '',
-        tab: 'devices',
-        query: '',
-        devices: [],
-        logs: [],
-        misses: [],
-        openedDevice: '',
-        missUrls: {},
-        missLoading: {},
-        missFailed: {},
-      };
-    },
+(() => {
+  const KEY = 'warpath_admin_token';
+  const base = location.pathname.slice(0, location.pathname.lastIndexOf('/admin')) + '/api/admin/';
+  const tabs = [
+    { id: 'devices', name: '设备管理', icon: 'screen', hint: '查看设备配置、客户端版本和最后上报时间' },
+    { id: 'logs', name: '运行日志', icon: 'terminal', hint: '各设备最近一次上报的快照 · 时间来自客户端，级别按内容推断' },
+    { id: 'misses', name: '未命中记录', icon: 'image', hint: '查看未命中与已学习的竞答截图和文本' },
+  ];
+  const levels = { all: '全部', error: '错误', warn: '警告', info: '信息' };
+  const app = Vue.createApp({
+    data: () => ({
+      tabs, levels, token: '', input: '', loading: false, error: '', updated: '',
+      tab: 'devices', devices: [], logs: [], misses: [], query: '', device: '', version: '',
+      level: 'all', kind: '', page: 1, newest: true, wrap: true, auto: false,
+      detail: null, toast: '', previews: {}, generation: 0,
+    }),
     computed: {
-      filteredDevices() {
-        return this.devices.filter((item) => this.matches(item, [
-          item.deviceId,
-          item.appVersion,
-          item.ip,
-          this.hardwareValue(item, 'hostname'),
-          this.hardwareValue(item, 'cpu'),
-        ]));
+      current() { return tabs.find(t => t.id === this.tab); },
+      byId() { return new Map(this.devices.map(item => [item.deviceId, item])); },
+      deviceIds() { return [...new Set([...this.devices, ...this.logs, ...this.misses].map(i => i.deviceId))]; },
+      versions() { return [...new Set(this.devices.map(i => i.appVersion).filter(Boolean))]; },
+      rows() { return LogView.parseLogs(this.logs); },
+      totals() { return { devices: this.devices.length, logs: this.rows.length, misses: this.misses.length }; },
+      needle() { return this.query.trim().toLowerCase(); },
+      matches() {
+        const data = this.tab === 'logs' ? this.rows : this[this.tab];
+        return data.filter(item => {
+          if (this.device && this.device !== item.deviceId) return false;
+          if (this.tab === 'devices' && this.version && this.version !== item.appVersion) return false;
+          if (this.tab === 'misses' && this.kind && !item.name.toLowerCase().endsWith(this.kind)) return false;
+          if (!this.needle) return true;
+          const hw = item.hardware || {};
+          return [item.deviceId, this.hostname(item), item.version, item.appVersion, item.ip, hw.cpu,
+            hw.os, item.raw, item.name].some(value => String(value || '').toLowerCase().includes(this.needle));
+        });
       },
-      filteredLogs() {
-        return this.logs.filter((item) => this.matches(item, [
-          item.deviceId,
-          item.appVersion,
-          item.text,
-        ]));
+      counts() {
+        const counts = { all: this.matches.length, info: 0, warn: 0, error: 0 };
+        if (this.tab === 'logs') for (const row of this.matches) counts[row.level]++;
+        return counts;
       },
-      filteredMisses() {
-        return this.misses.filter((item) => this.matches(item, [
-          item.deviceId,
-          item.name,
-        ]));
+      filtered() {
+        if (this.tab !== 'logs') return this.matches;
+        const rows = this.level === 'all' ? this.matches : this.matches.filter(r => r.level === this.level);
+        return this.newest ? rows : rows.slice().sort((a, b) => a.order - b.order ||
+          a.deviceId.localeCompare(b.deviceId) || a.index - b.index);
       },
+      perPage() { return { devices: 15, logs: 50, misses: 24 }[this.tab]; },
+      pages() { return Math.max(1, Math.ceil(this.filtered.length / this.perPage)); },
+      visible() { return this.filtered.slice((this.page - 1) * this.perPage, this.page * this.perPage); },
+      filters() { return [this.tab, this.query, this.device, this.level, this.kind, this.version, this.newest]; },
     },
     watch: {
-      tab(value) {
-        if (value === 'misses') this.$nextTick(() => this.observeMisses());
-      },
-      filteredMisses() {
-        if (this.tab === 'misses') this.$nextTick(() => this.observeMisses());
+      filters() { this.page = 1; },
+      pages(n) { this.page = Math.min(this.page, n); },
+      visible() {
+        this.$refs.body?.scrollTo(0, 0);
+        if (this.tab === 'misses' || this.batch) this.resetPreview();
       },
     },
     mounted() {
-      this.previewQueue = [];
-      this.previewActive = 0;
-      this.missObserver = null;
-      if (this.token) this.loginWithToken(this.token);
+      const token = sessionStorage.getItem(KEY);
+      if (token) this.load(token);
+      this.timer = setInterval(() => {
+        if (this.auto && this.tab === 'logs' && this.token && !document.hidden && !this.detail) this.load(this.token, true);
+      }, 30000);
     },
-    beforeUnmount() {
-      this.stopMissObserver();
-      this.revokeMissUrls();
-    },
+    beforeUnmount() { clearInterval(this.timer); clearTimeout(this.notice); this.resetPreview(); },
     methods: {
-      formatTime,
-      formatSize,
-      formatRam,
-      pretty(value) {
-        return JSON.stringify(value, null, 2);
+      parts: LogView.parts,
+      hostname(item) { return this.byId.get(item.deviceId)?.hardware?.hostname || item.deviceId; },
+      label(id) { const name = this.hostname({ deviceId: id }); return name === id ? id : name + ' · ' + id; },
+      time(value) {
+        const date = new Date(value);
+        return !value || isNaN(date) ? '—' : date.toLocaleString('zh-CN', { hour12: false });
       },
-      hardwareValue(item, key) {
-        return item && item.hardware ? item.hardware[key] : '';
+      ram(item) {
+        const n = Number(item.hardware?.ramBytes);
+        return n > 0 ? (n / 1073741824).toFixed(1) + ' GB' : '—';
       },
-      matches(item, fields) {
-        if (!this.query) return true;
-        const needle = this.query.toLowerCase();
-        return fields.some((field) => String(field || '').toLowerCase().includes(needle));
-      },
-      missKey(item) {
-        return item.deviceId + '/' + item.name;
-      },
-      isPng(item) {
-        return String(item.name || '').toLowerCase().endsWith('.png');
-      },
-      toggleDevice(deviceId) {
-        this.openedDevice = this.openedDevice === deviceId ? '' : deviceId;
-      },
-      headers() {
-        return { Authorization: 'Bearer ' + this.token };
-      },
-      async requestJson(path) {
-        const response = await fetchWithTimeout(apiBase() + path, { headers: this.headers() }, REQUEST_TIMEOUT_MS);
-        const payload = await response.json().catch(() => ({ error: 'invalid_json' }));
-        if (!response.ok) {
-          const error = new Error(payload.error || 'request_failed');
-          error.status = response.status;
-          throw error;
-        }
-        return payload;
-      },
-      async login() {
-        this.loginError = '';
+      reset() { this.query = this.device = this.kind = this.version = ''; this.level = 'all'; this.page = 1; },
+      go(tab, device = '') { this.reset(); this.tab = tab; this.device = device; this.close(); },
+      async request(path, token, blob = false, signal) {
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        signal?.addEventListener('abort', abort);
+        const timer = setTimeout(abort, blob ? 30000 : 15000);
         try {
-          await this.loginWithToken(this.tokenInput.trim());
-        } catch (err) {
-          this.loginError = '暂时无法连接管理接口';
-        }
-      },
-      async loginWithToken(token) {
-        if (!token) {
-          this.loginError = '请输入管理口令';
-          return;
-        }
-        this.loading = true;
-        this.token = token;
-        try {
-          await this.loadAll();
-          this.authed = true;
-          sessionStorage.setItem(TOKEN_KEY, token);
-          this.tokenInput = '';
-        } catch (err) {
-          this.authed = false;
-          this.token = '';
-          sessionStorage.removeItem(TOKEN_KEY);
-          this.loginError = err && err.status === 401 ? '口令不正确' : '暂时无法连接管理接口';
+          const res = await fetch(base + path, {
+            headers: { Authorization: 'Bearer ' + token }, signal: controller.signal, cache: 'no-store',
+          });
+          if (res.status === 401) throw new Error('unauthorized');
+          if (!res.ok) throw new Error('request');
+          if (blob) return await res.blob();
+          const payload = await res.json();
+          if (!Array.isArray(payload.items)) throw new Error('response');
+          return payload.items.filter(item => typeof item?.deviceId === 'string' && item.deviceId);
         } finally {
-          this.loading = false;
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', abort);
         }
+      },
+      async load(token, logsOnly = false) {
+        if (this.loading || !token) return;
+        const generation = this.generation;
+        this.loading = true;
+        this.error = '';
+        try {
+          const names = logsOnly ? ['logs'] : ['devices', 'logs', 'misses'];
+          const lists = await Promise.all(names.map(name => this.request(name, token)));
+          if (generation !== this.generation) return;
+          names.forEach((name, i) => {
+            if (logsOnly && JSON.stringify(lists[i]) === JSON.stringify(this.logs)) return;
+            this[name] = lists[i];
+          });
+          this.token = token;
+          this.input = '';
+          sessionStorage.setItem(KEY, token);
+          this.updated = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        } catch (err) {
+          if (generation !== this.generation) return;
+          if (err.message === 'unauthorized') {
+            this.logout();
+            this.error = '管理口令无效或已过期，请重新输入。';
+          } else this.error = '数据加载失败，请检查网络后重试。';
+        } finally { if (this.generation === generation) this.loading = false; }
       },
       logout() {
-        this.stopMissObserver();
-        this.revokeMissUrls();
-        this.authed = false;
-        this.token = '';
-        this.tokenInput = '';
-        this.devices = [];
-        this.logs = [];
-        this.misses = [];
-        this.openedDevice = '';
-        this.tab = 'devices';
-        sessionStorage.removeItem(TOKEN_KEY);
+        this.generation++;
+        this.go('devices');
+        this.resetPreview();
+        this.auto = this.loading = false;
+        this.token = this.input = this.toast = this.error = this.updated = '';
+        this.devices = []; this.logs = []; this.misses = [];
+        sessionStorage.removeItem(KEY);
       },
-      async refresh() {
-        try {
-          await this.loadAll();
-        } catch (err) {
-          // loadAll already records the error state.
-        }
+      notify(text) {
+        this.toast = text;
+        clearTimeout(this.notice);
+        this.notice = setTimeout(() => { this.toast = ''; }, 2200);
       },
-      async loadAll() {
-        this.loadError = '';
-        this.loading = true;
+      format(row) { return this.label(row.deviceId) + ' | ' + row.raw; },
+      async copy(text) {
+        try { await navigator.clipboard.writeText(text); this.notify('已复制'); }
+        catch { this.notify('无法访问剪贴板，请手动选择文本复制'); }
+      },
+      exportLogs() {
+        const text = this.filtered.map(this.format).join('\r\n');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(['\ufeff', text], { type: 'text/plain;charset=utf-8' }));
+        link.download = 'warpath-logs-' + Date.now() + '.txt';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      },
+      show(item) { this.detail = item; this.$refs.modal.showModal(); },
+      close() { this.$refs.modal?.close(); this.detail = null; },
+      key(item) { return item.deviceId + '/' + item.name; },
+      png(item) { return /\.png$/i.test(item.name); },
+      resetPreview() {
+        this.batch?.abort();
+        this.batch = null;
+        for (const entry of Object.values(this.previews)) if (entry.url) URL.revokeObjectURL(entry.url);
+        this.previews = {};
+        if (this.tab !== 'misses' || !this.token) return;
+        this.batch = new AbortController();
+        const queue = this.visible.filter(this.png);
+        const signal = this.batch.signal;
+        const next = async () => {
+          while (queue.length && !signal.aborted) await this.preview(queue.shift(), signal);
+        };
+        for (let i = 0; i < 3; i++) next();
+      },
+      async preview(item, signal = this.batch.signal) {
+        const key = this.key(item);
+        this.previews[key] = {};
         try {
-          const [devices, logs, misses] = await Promise.all([
-            this.requestJson('api/admin/devices'),
-            this.requestJson('api/admin/logs'),
-            this.requestJson('api/admin/misses'),
-          ]);
-          this.devices = devices.items || [];
-          this.logs = logs.items || [];
-          this.misses = misses.items || [];
-          this.revokeMissUrls();
-          if (this.tab === 'misses') this.$nextTick(() => this.observeMisses());
-        } catch (err) {
-          if (err && err.status === 401) {
-            this.logout();
-            this.loginError = '口令已失效，请重新输入';
-          } else if (this.authed) {
-            this.loadError = '刷新失败，请稍后重试';
+          const path = 'misses/' + encodeURIComponent(item.deviceId) + '/' + encodeURIComponent(item.name);
+          const blob = await this.request(path, this.token, true, signal);
+          if (signal.aborted) return;
+          if (this.png(item)) this.previews[key] = { url: URL.createObjectURL(blob.slice(0, blob.size, 'image/png')) };
+          else {
+            const text = await blob.text();
+            if (!signal.aborted) this.previews[key] = { text };
           }
-          throw err;
-        } finally {
-          this.loading = false;
-        }
-      },
-      stopMissObserver() {
-        if (this.missObserver) {
-          this.missObserver.disconnect();
-          this.missObserver = null;
-        }
-        this.previewQueue = [];
-      },
-      revokeMissUrls() {
-        Object.values(this.missUrls).forEach((url) => URL.revokeObjectURL(url));
-        this.missUrls = {};
-        this.missLoading = {};
-        this.missFailed = {};
-      },
-      observeMisses() {
-        this.stopMissObserver();
-        if (!this.authed) return;
-        this.missObserver = new IntersectionObserver((entries) => {
-          entries.forEach((entry) => {
-            if (!entry.isIntersecting) return;
-            const key = entry.target.getAttribute('data-miss-key');
-            this.queueMissPreview(key);
-            this.missObserver.unobserve(entry.target);
-          });
-        }, { rootMargin: '240px' });
-        document.querySelectorAll('[data-miss-key]').forEach((node) => this.missObserver.observe(node));
-      },
-      queueMissPreview(key) {
-        if (!key || this.missUrls[key] || this.missLoading[key] || this.missFailed[key]) return;
-        this.missLoading = { ...this.missLoading, [key]: true };
-        this.previewQueue.push(key);
-        this.pumpMissQueue();
-      },
-      pumpMissQueue() {
-        while (this.previewActive < PREVIEW_CONCURRENCY && this.previewQueue.length) {
-          const key = this.previewQueue.shift();
-          this.previewActive += 1;
-          this.loadOneMiss(key).finally(() => {
-            this.previewActive -= 1;
-            this.pumpMissQueue();
-          });
-        }
-      },
-      async loadOneMiss(key) {
-        const item = this.misses.find((entry) => this.missKey(entry) === key);
-        if (!item) {
-          this.missLoading = { ...this.missLoading, [key]: false };
-          return;
-        }
-        try {
-          const response = await fetchWithTimeout(
-            apiBase() + 'api/admin/misses/' + encodeURIComponent(item.deviceId) + '/' + encodeURIComponent(item.name),
-            { headers: this.headers() },
-            PREVIEW_TIMEOUT_MS,
-          );
-          if (!response.ok) throw new Error('preview_failed');
-          const url = URL.createObjectURL(await response.blob());
-          this.missUrls = { ...this.missUrls, [key]: url };
         } catch (err) {
-          this.missFailed = { ...this.missFailed, [key]: true };
-        } finally {
-          this.missLoading = { ...this.missLoading, [key]: false };
+          if (signal.aborted) return;
+          if (err.message === 'unauthorized') return this.logout();
+          this.previews[key] = { failed: true };
         }
       },
       async openMiss(item) {
-        const key = this.missKey(item);
-        if (!this.missUrls[key]) await this.loadOneMiss(key);
-        if (this.missUrls[key]) window.open(this.missUrls[key], '_blank', 'noopener');
+        const key = this.key(item);
+        if (this.png(item) && !this.previews[key]?.url) return this.preview(item);
+        this.show(item);
+        if (!this.previews[key] || this.previews[key].failed) await this.preview(item);
       },
     },
-  }).mount('#app');
+  });
+  app.mount('#app');
 })();
