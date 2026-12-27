@@ -19,7 +19,7 @@ Windows 桌面助手，用来操作《战火勋章》的海军训练与进攻、
 从 [GitHub Releases](https://github.com/bei123/warpath_helper/releases) 下载安装包或便携 zip。本地打包后也可以直接用：
 
 ```text
-dist\warpath_helper-Setup-1.3.2.exe
+dist\warpath_helper-Setup-1.3.3.exe
 dist\warpath_helper\warpath_helper_ui.exe
 ```
 
@@ -196,8 +196,8 @@ powershell -ExecutionPolicy Bypass -File .\package.ps1
 脚本会编译后端和界面，生成：
 
 - `dist\warpath_helper\`
-- `dist\warpath_helper-Setup-1.3.2.exe`
-- `dist\warpath_helper-1.3.2-windows-x64.zip`
+- `dist\warpath_helper-Setup-1.3.3.exe`
+- `dist\warpath_helper-1.3.3-windows-x64.zip`
 
 没有安装 Inno Setup 6 时仍会生成发行目录和 zip。发行版本以 `Cargo.toml` 为准；同步更新 `Cargo.lock` 和 `ui/pubspec.yaml` 的版本，Flutter 的 `+数字` 为构建号。打包、CI、发布前执行 `./scripts/release-version.ps1` 校验，传入版本或标签去掉 v 后必须一致。
 
