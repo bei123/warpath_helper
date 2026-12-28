@@ -50,7 +50,7 @@
         <button v-for="t in tabs" :key="t.id" @click="go(t.id)">
           <svg><use :href="'#'+t.icon"/></svg>
           <div>{{ {devices:'上报设备',logs:'日志行数',misses:'竞答文件'}[t.id] }}<strong>{{ totals[t.id].toLocaleString() }}</strong></div>
-          <span>{{ t.id==='devices'?versions.length+' 个版本':t.id==='logs'?logs.length+' 份快照':'查看文件' }}</span>
+          <span>{{ t.id==='devices'?versions.length+' 个版本':t.id==='logs'?(logStats?'历史日志':logs.length+' 份快照'):'查看文件' }}</span>
         </button>
       </section>
       <section class="panel">
@@ -58,6 +58,7 @@
           <label class="search"><svg><use href="#search"/></svg>
             <input type="search" v-model="query" :placeholder="{devices:'搜索主机名、设备 ID、系统、IP 或 CPU', logs:'搜索日志内容、设备或版本',misses:'搜索文件名或设备'}[tab]" aria-label="搜索">
           </label>
+          <button v-if="tab==='devices'" @click="archived=!archived">{{archived?'返回设备':'已归档'}}</button>
           <select v-if="tab==='devices'" v-model="version" aria-label="客户端版本">
             <option value="">全部版本</option><option v-for="v in versions" :value="v">{{ v }}</option>
           </select>
@@ -68,7 +69,7 @@
             <option value="">全部文件</option><option value=".png">截图</option><option value=".txt">文本</option>
           </select>
           <button class="plain" @click="reset">重置</button>
-          <button v-if="tab==='logs'" class="primary" :disabled="!filtered.length" @click="exportLogs"><svg><use href="#download"/></svg>导出结果</button>
+          <button v-if="tab==='logs'" class="primary" :disabled="!filtered.length" @click="exportLogs"><svg><use href="#download"/></svg>{{ paged?'导出本页':'导出结果' }}</button>
         </div>
         <div v-if="tab==='logs'" class="logtools">
           <div class="levels"><button v-for="(name,key) in levels" :aria-pressed="key===level" @click="level=key">
@@ -89,7 +90,8 @@
           <table v-else-if="tab==='devices'" class="devices">
             <thead><tr><th>设备 / 标识</th><th>版本</th><th>系统 / 处理器</th><th>内存</th><th>来源 IP</th><th>最后上报</th><th>操作</th></tr></thead>
             <tbody><tr v-for="d in visible" :key="d.deviceId">
-              <td><button class="link cut" @click="show(d)" :title="hostname(d)">{{ hostname(d) }}</button>
+              <td><button class="link cut" @click="show(d)" :title="hostname(d)">{{ d.note || hostname(d) }}</button>
+                <small v-if="d.members?.length>1">已合并 {{d.members.length}} 条</small>
                 <small class="cut" :title="d.deviceId">{{ d.deviceId }}</small></td>
               <td><span class="badge">{{ d.appVersion || '—' }}</span></td>
               <td><div class="cut" :title="d.hardware?.os">{{ d.hardware?.os || '—' }}</div><small class="cut" :title="d.hardware?.cpu">{{ d.hardware?.cpu || '—' }}</small></td>
@@ -101,7 +103,7 @@
             <thead><tr><th>时间</th><th>设备 / 版本</th><th>级别</th><th>日志内容</th><th>复制</th></tr></thead>
             <tbody><tr v-for="r in visible" :key="r.key">
               <td class="mono" :title="r.time || '没有时间戳，按上报时间或上一行排列'">{{ r.time.slice(11,23)||'—' }}<small>{{ r.time.slice(0,10) }}</small></td>
-              <td><button class="link cut" :title="label(r.deviceId)" @click="device=r.deviceId">{{ hostname(r) }}</button><small class="cut" :title="r.deviceId">{{ r.version || '—' }} · {{ r.deviceId }}</small></td>
+              <td><button class="link cut" :title="label(r.deviceId)" @click="device=primary(r.deviceId)">{{ hostname(r) }}</button><small class="cut" :title="r.deviceId">{{ r.version || '—' }} · {{ r.deviceId }}</small></td>
               <td><span class="badge" :class="r.level">{{levels[r.level]}}</span></td>
               <td><div class="message mono" :class="{nowrap:!wrap}"><template v-for="(part,i) in parts(r.text,query.trim())"><mark v-if="i%2">{{part}}</mark><template v-else>{{part}}</template></template></div></td>
               <td><button class="plain" title="复制这一行" aria-label="复制这一行" @click="copy(format(r))"><svg><use href="#copy"/></svg></button></td>
@@ -118,7 +120,7 @@
           </div>
         </div>
         <footer>
-          <span>共 {{ filtered.length }} {{ tab==='logs'?'行':'条' }}</span>
+          <span>共 {{ resultCount }} {{ tab==='logs'?'行':'条' }}</span>
           <div class="actions"><button :disabled="page===1" @click="page--">上一页</button>{{ page }} / {{ pages }}
             <button :disabled="page===pages" @click="page++">下一页</button></div>
         </footer>
@@ -130,6 +132,25 @@
         <p>{{detail.deviceId}} · {{time(detail.updatedAt)}}</p>
         <template v-if="tab==='devices'">
           <div class="actions"><button @click="go('logs',detail.deviceId)">查看运行日志</button><button @click="go('misses',detail.deviceId)">查看竞答记录</button></div>
+          <fieldset v-if="detail.members" :disabled="saving || loading">
+            <legend>设备管理</legend>
+            <div class="actions"><input v-model="draft" maxlength="80" placeholder="设备备注" aria-label="设备备注">
+              <button @click="change('note',detail.deviceId)">保存备注</button></div>
+            <p v-for="m in detail.members" :key="m.id">
+              {{m.id}} · {{m.version}} · 最早记录 {{time(m.firstSeen)}}
+              <button v-if="m.id!==detail.deviceId" @click="change('split',m.id)">撤销合并</button>
+            </p>
+            <div v-if="detail.members.length===1" class="actions">
+              <button @click="change(detail.archived?'restore':'archive',detail.deviceId)">{{detail.archived?'恢复设备':'归档设备'}}</button>
+              <template v-if="!detail.archived">
+                <select v-model="target" aria-label="选择保留的主设备" style="max-width:100%">
+                  <option value="">选择保留的主设备</option>
+                  <option v-for="d in devices.filter(x=>!x.archived && x.deviceId!==detail.deviceId)" :value="d.deviceId">{{label(d.deviceId)}} · {{d.appVersion}}</option>
+                </select>
+                <button :disabled="!target" @click="change('merge',detail.deviceId,target)">合并到主设备</button>
+              </template>
+            </div>
+          </fieldset>
           <pre>{{JSON.stringify(detail,null,2)}}</pre>
         </template>
         <template v-else>
@@ -145,6 +166,6 @@
 </div>
 <script src="vue.global.prod.js"></script>
 <script src="log-view.js?v=3"></script>
-<script src="app.js?v=3"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

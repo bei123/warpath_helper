@@ -3,55 +3,75 @@
   const base = location.pathname.slice(0, location.pathname.lastIndexOf('/admin')) + '/api/admin/';
   const tabs = [
     { id: 'devices', name: '设备管理', icon: 'screen', hint: '查看设备配置、客户端版本和最后上报时间' },
-    { id: 'logs', name: '运行日志', icon: 'terminal', hint: '各设备最近一次上报的快照 · 时间来自客户端，级别按内容推断' },
+    { id: 'logs', name: '运行日志', icon: 'terminal', hint: '时间来自客户端，级别按内容推断' },
     { id: 'misses', name: '未命中记录', icon: 'image', hint: '查看未命中与已学习的竞答截图和文本' },
   ];
   const levels = { all: '全部', error: '错误', warn: '警告', info: '信息' };
   const app = Vue.createApp({
     data: () => ({
       tabs, levels, token: '', input: '', loading: false, error: '', updated: '',
-      tab: 'devices', devices: [], logs: [], misses: [], query: '', device: '', version: '',
+      logStats: null, logTotal: 0, tab: 'devices', devices: [], logs: [], misses: [], query: '', device: '', version: '',
       level: 'all', kind: '', page: 1, newest: true, wrap: true, auto: false,
-      detail: null, toast: '', previews: {}, generation: 0,
+      archived: false, target: '', draft: '', saving: false, detail: null, toast: '', previews: {}, generation: 0,
     }),
     computed: {
       current() { return tabs.find(t => t.id === this.tab); },
-      byId() { return new Map(this.devices.map(item => [item.deviceId, item])); },
-      deviceIds() { return [...new Set([...this.devices, ...this.logs, ...this.misses].map(i => i.deviceId))]; },
+      byId() {
+        const map = new Map();
+        for (const d of this.devices) {
+          map.set(d.deviceId, d);
+          for (const m of d.members || []) map.set(m.id, d);
+        }
+        return map;
+      },
+      deviceIds() {
+        return [...new Set([...this.devices, ...this.logs, ...this.misses].map(i => this.primary(i.deviceId)))];
+      },
       versions() { return [...new Set(this.devices.map(i => i.appVersion).filter(Boolean))]; },
-      rows() { return LogView.parseLogs(this.logs); },
-      totals() { return { devices: this.devices.length, logs: this.rows.length, misses: this.misses.length }; },
+      paged() { return this.tab === 'logs' && !!this.logStats; },
+      logPath() {
+        if (this.tab !== 'logs') return 'logs';
+        return 'logs?' + new URLSearchParams({ page: this.page, level: this.level,
+          device: this.device, q: this.query.trim(), sort: this.newest ? 'desc' : 'asc' });
+      },
+      resultCount() { return this.paged ? this.logStats[this.level] : this.filtered.length; },
+      rows() { return this.logStats ? this.logs : LogView.parseLogs(this.logs); },
+      totals() { return { devices: this.devices.filter(d => !d.archived).length, logs: this.logStats ? this.logTotal : this.rows.length, misses: this.misses.length }; },
       needle() { return this.query.trim().toLowerCase(); },
       matches() {
         const data = this.tab === 'logs' ? this.rows : this[this.tab];
         return data.filter(item => {
-          if (this.device && this.device !== item.deviceId) return false;
+          if (this.tab === 'devices' && !!item.archived !== this.archived) return false;
+          if (this.device && this.device !== this.primary(item.deviceId)) return false;
           if (this.tab === 'devices' && this.version && this.version !== item.appVersion) return false;
           if (this.tab === 'misses' && this.kind && !item.name.toLowerCase().endsWith(this.kind)) return false;
           if (!this.needle) return true;
           const hw = item.hardware || {};
-          return [item.deviceId, this.hostname(item), item.version, item.appVersion, item.ip, hw.cpu,
+          return [item.deviceId, item.note, item.members?.map(m => m.id).join(" "), this.hostname(item), item.version, item.appVersion, item.ip, hw.cpu,
             hw.os, item.raw, item.name].some(value => String(value || '').toLowerCase().includes(this.needle));
         });
       },
       counts() {
+        if (this.paged) return this.logStats;
         const counts = { all: this.matches.length, info: 0, warn: 0, error: 0 };
         if (this.tab === 'logs') for (const row of this.matches) counts[row.level]++;
         return counts;
       },
       filtered() {
+        if (this.paged) return this.logs;
         if (this.tab !== 'logs') return this.matches;
         const rows = this.level === 'all' ? this.matches : this.matches.filter(r => r.level === this.level);
         return this.newest ? rows : rows.slice().sort((a, b) => a.order - b.order ||
           a.deviceId.localeCompare(b.deviceId) || a.index - b.index);
       },
       perPage() { return { devices: 15, logs: 50, misses: 24 }[this.tab]; },
-      pages() { return Math.max(1, Math.ceil(this.filtered.length / this.perPage)); },
-      visible() { return this.filtered.slice((this.page - 1) * this.perPage, this.page * this.perPage); },
-      filters() { return [this.tab, this.query, this.device, this.level, this.kind, this.version, this.newest]; },
+      pages() { return Math.max(1, Math.ceil(this.resultCount / (this.paged ? 100 : this.perPage))); },
+      visible() { return this.paged ? this.logs : this.filtered.slice((this.page - 1) * this.perPage, this.page * this.perPage); },
+      filters() { return [this.archived, this.tab, this.query, this.device, this.level, this.kind, this.version, this.newest]; },
     },
     watch: {
       filters() { this.page = 1; },
+      logPath() { this.scheduleLogs(); },
       pages(n) { this.page = Math.min(this.page, n); },
       visible() {
         this.$refs.body?.scrollTo(0, 0);
@@ -65,8 +85,17 @@
         if (this.auto && this.tab === 'logs' && this.token && !document.hidden && !this.detail) this.load(this.token, true);
       }, 30000);
     },
-    beforeUnmount() { clearInterval(this.timer); clearTimeout(this.notice); this.resetPreview(); },
+    beforeUnmount() { clearTimeout(this.logTimer); clearInterval(this.timer); clearTimeout(this.notice); this.resetPreview(); },
     methods: {
+      scheduleLogs() {
+        clearTimeout(this.logTimer);
+        if (!this.paged || !this.token) return;
+        this.logTimer = setTimeout(() => {
+          if (!this.paged || !this.token) return;
+          if (this.loading) return this.scheduleLogs();
+          this.load(this.token, true);
+        }, 250);
+      },
       parts: LogView.parts,
       hostname(item) { return this.byId.get(item.deviceId)?.hardware?.hostname || item.deviceId; },
       label(id) { const name = this.hostname({ deviceId: id }); return name === id ? id : name + ' · ' + id; },
@@ -78,7 +107,7 @@
         const n = Number(item.hardware?.ramBytes);
         return n > 0 ? (n / 1073741824).toFixed(1) + ' GB' : '—';
       },
-      reset() { this.query = this.device = this.kind = this.version = ''; this.level = 'all'; this.page = 1; },
+      reset() { this.archived = false; this.query = this.device = this.kind = this.version = ''; this.level = 'all'; this.page = 1; },
       go(tab, device = '') { this.reset(); this.tab = tab; this.device = device; this.close(); },
       async request(path, token, blob = false, signal) {
         const controller = new AbortController();
@@ -94,6 +123,7 @@
           if (blob) return await res.blob();
           const payload = await res.json();
           if (!Array.isArray(payload.items)) throw new Error('response');
+          if (path.startsWith('logs')) return payload;
           return payload.items.filter(item => typeof item?.deviceId === 'string' && item.deviceId);
         } finally {
           clearTimeout(timer);
@@ -107,10 +137,17 @@
         this.error = '';
         try {
           const names = logsOnly ? ['logs'] : ['devices', 'logs', 'misses'];
-          const lists = await Promise.all(names.map(name => this.request(name, token)));
+          const path = this.logPath;
+          const lists = await Promise.all(names.map(name => this.request(name === 'logs' ? path : name, token)));
           if (generation !== this.generation) return;
           names.forEach((name, i) => {
-            if (logsOnly && JSON.stringify(lists[i]) === JSON.stringify(this.logs)) return;
+            if (name === 'logs') {
+              if (path !== this.logPath && this.logStats) return;
+              this.logStats = lists[i].counts || null;
+              if (this.logStats && (path === 'logs' || (!this.query && !this.device))) this.logTotal = this.logStats.all;
+              lists[i] = lists[i].items;
+              if (logsOnly && JSON.stringify(lists[i]) === JSON.stringify(this.logs)) return;
+            }
             this[name] = lists[i];
           });
           this.token = token;
@@ -131,7 +168,7 @@
         this.resetPreview();
         this.auto = this.loading = false;
         this.token = this.input = this.toast = this.error = this.updated = '';
-        this.devices = []; this.logs = []; this.misses = [];
+        this.logStats = null; this.logTotal = 0; this.devices = []; this.logs = []; this.misses = [];
         sessionStorage.removeItem(KEY);
       },
       notify(text) {
@@ -152,7 +189,28 @@
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 1000);
       },
-      show(item) { this.detail = item; this.$refs.modal.showModal(); },
+      primary(id) { return this.byId.get(id)?.deviceId || id; },
+      async change(op, id, target = '') {
+        if (this.saving || this.loading) return;
+        if (op === 'merge' && !confirm('将 ' + id + ' 合并到 ' + target + '？保留所有原始记录，可在主设备详情中撤销。')) return;
+        this.saving = true;
+        const generation = this.generation;
+        try {
+          const res = await fetch(base + 'devices', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + this.token, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ op, id, target, note: this.draft }),
+          });
+          if (generation !== this.generation) return;
+          if (res.status === 401) return this.logout();
+          if (!res.ok) throw new Error();
+          this.close();
+          await this.load(this.token);
+          if (!this.error) this.notify('已保存');
+        } catch {
+          alert('未能保存，请刷新后重试');
+        } finally { this.saving = false; }
+      },
+      show(item) { this.target = ''; this.draft = item.note || ''; this.detail = item; this.$refs.modal.showModal(); },
       close() { this.$refs.modal?.close(); this.detail = null; },
       key(item) { return item.deviceId + '/' + item.name; },
       png(item) { return /\.png$/i.test(item.name); },

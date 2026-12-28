@@ -29,6 +29,11 @@ const ADMIN_DIR = path.join(ROOT, 'admin');
 const PORT = Number(process.env.PORT || 8787);
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, 'data'));
 const UPDATE_DIR = path.resolve(process.env.UPDATE_DIR || path.join(DATA_DIR, 'updates'));
+const { changeGroup, groupDevices } = require('./device-groups');
+const GROUP_FILE = path.join(DATA_DIR, 'device-groups.json');
+function deviceMeta() {
+  return fs.existsSync(GROUP_FILE) ? new Map(JSON.parse(fs.readFileSync(GROUP_FILE, 'utf8'))) : new Map();
+}
 const DEVICE_DIR = path.join(DATA_DIR, 'devices');
 const LOG_DIR = path.join(DATA_DIR, 'logs');
 const MISS_DIR = path.join(DATA_DIR, 'misses');
@@ -502,11 +507,32 @@ async function handle(req, res) {
 
   if (req.method === 'GET' && pathname === '/api/admin/devices') {
     if (!authorized(req, url)) return sendJson(res, 401, { error: 'unauthorized' });
-    return sendJson(res, 200, { items: listJsonFiles(DEVICE_DIR) });
+    return sendJson(res, 200, { items: store ? await store.devices() : groupDevices(listJsonFiles(DEVICE_DIR), deviceMeta()) });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/admin/devices') {
+    if (!req.headers.authorization || !authorized(req, url)) return sendJson(res, 401, { error: 'unauthorized' });
+    let action;
+    try {
+      action = JSON.parse((await readBody(req, 4096)).toString('utf8'));
+    } catch {
+      return sendJson(res, 400, { error: 'invalid_action' });
+    }
+    if (store) {
+      const ok = await store.change(action);
+      return sendJson(res, ok ? 200 : 409, ok ? { ok } : { error: 'invalid_device_change' });
+    }
+    const meta = deviceMeta();
+    const ids = new Set(listJsonFiles(DEVICE_DIR).map(row => row.deviceId).filter(Boolean));
+    if (!changeGroup(meta, ids, action)) return sendJson(res, 409, { error: 'invalid_device_change' });
+    fs.writeFileSync(GROUP_FILE + '.tmp', JSON.stringify([...meta]));
+    fs.renameSync(GROUP_FILE + '.tmp', GROUP_FILE);
+    return sendJson(res, 200, { ok: true });
   }
 
   if (req.method === 'GET' && pathname === '/api/admin/logs') {
     if (!authorized(req, url)) return sendJson(res, 401, { error: 'unauthorized' });
+    if (store) return sendJson(res, 200, await store.page(url.searchParams));
     return sendJson(res, 200, { items: listJsonFiles(LOG_DIR) });
   }
 
@@ -562,8 +588,24 @@ async function handle(req, res) {
       updatedAt: new Date().toISOString(),
       ip: clientIp(req),
     };
+    if (store) {
+      if (pathname === '/api/device') {
+        delete record.firstSeen;
+        await store.device(record);
+      } else {
+        await store.logs(record);
+      }
+      return sendJson(res, 200, { ok: true, incremental: true });
+    }
     if (pathname === '/api/device') {
-      fs.writeFileSync(path.join(DEVICE_DIR, `${deviceId}.json`), JSON.stringify(record, null, 2));
+      const file = path.join(DEVICE_DIR, `${deviceId}.json`);
+      record.firstSeen = record.updatedAt;
+      if (fs.existsSync(file)) {
+        const previous = JSON.parse(fs.readFileSync(file, 'utf8'));
+        record.firstSeen = previous.firstSeen || previous.updatedAt || record.updatedAt;
+      }
+      fs.writeFileSync(file + '.tmp', JSON.stringify(record, null, 2));
+      fs.renameSync(file + '.tmp', file);
     } else {
       const text = String(payload.text || '');
       fs.writeFileSync(path.join(LOG_DIR, `${deviceId}.json`), JSON.stringify({
@@ -607,7 +649,26 @@ async function handle(req, res) {
   sendJson(res, 404, { error: 'not_found' });
 }
 
+let store;
 async function main() {
+  if (process.env.WARPATH_STORAGE === 'mysql') {
+    store = await require('./mysql-store').openStore(process.env, () => {
+      const backup = path.join(DATA_DIR, 'before-mysql-' + Date.now());
+      fs.mkdirSync(backup, { mode: 0o700 });
+      for (const file of [DEVICE_DIR, LOG_DIR, GROUP_FILE]) {
+        if (fs.existsSync(file)) fs.cpSync(file, path.join(backup, path.basename(file)), { recursive: true });
+      }
+      const devices = listJsonFiles(DEVICE_DIR);
+      const logs = listJsonFiles(LOG_DIR);
+      if ([...devices, ...logs].some(row => !row?.deviceId || !row.updatedAt)) {
+        throw Error('Invalid JSON telemetry; migration stopped');
+      }
+      return { devices, logs, groups: deviceMeta() };
+    });
+    console.log('MySQL telemetry storage ready');
+  } else if (process.env.WARPATH_STORAGE && process.env.WARPATH_STORAGE !== 'json') {
+    throw Error('Invalid WARPATH_STORAGE');
+  }
   try {
     await syncGithub();
   } catch (err) {
@@ -639,7 +700,7 @@ async function main() {
 
   http.createServer((req, res) => {
     handle(req, res).catch((err) => {
-      console.error(err);
+      console.error('Request failed', err.code || err.name);
       if (!res.headersSent) sendJson(res, 500, { error: 'server_error' });
     });
   }).listen(PORT, '0.0.0.0', () => {
@@ -658,7 +719,7 @@ async function main() {
 
 if (require.main === module) {
   main().catch((err) => {
-    console.error(err);
+    console.error('Startup failed', err.code || err.message);
     process.exit(1);
   });
 }

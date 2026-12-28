@@ -4,6 +4,7 @@
   "private": true,
   "description": "Linux-ready update mirror and device report server for warpath_helper",
   "main": "server.js",
+  "dependencies": { "mysql2": "^3.15.3" },
   "scripts": {
     "start": "node server.js"
   },

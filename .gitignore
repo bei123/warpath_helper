@@ -29,3 +29,6 @@ Thumbs.db
 Desktop.ini
 ~$*.xlsx
 ~$*.xls
+
+/server/node_modules/
+/server/.env

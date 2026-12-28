@@ -2,14 +2,19 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'device_identity.dart';
 import 'update.dart';
 
 class AppLog {
   static final List<String> _lines = <String>[];
 
+  static int _sequence = 0;
+  static final _session = '${DateTime.now().microsecondsSinceEpoch}-$pid';
+
   static void add(String line) {
     final text = line.trimRight();
     if (text.isEmpty) return;
+    _sequence++;
     _lines.add('[${DateTime.now().toIso8601String()}] $text');
     if (_lines.length > 2000) {
       _lines.removeRange(0, _lines.length - 2000);
@@ -57,31 +62,40 @@ Future<void> reportDevice() async {
   }
 }
 
+final _ack = <String, int>{};
+bool _sendingLogs = false;
+
 Future<void> reportLogs() async {
-  final sources = localUpdateSources();
-  if (sources.isEmpty) return;
-  final text = AppLog.dump();
-  if (text.isEmpty) return;
-  final payload = {
-    'deviceId': deviceId(),
-    'appVersion': currentAppVersion(),
-    'text': text,
-  };
-  for (final source in sources) {
-    await _postJson('$source/api/logs', payload);
+  if (_sendingLogs || AppLog._lines.isEmpty) return;
+  _sendingLogs = true;
+  try {
+    final end = AppLog._sequence;
+    final lines = List<String>.of(AppLog._lines);
+    final first = end - lines.length;
+    for (final source in localUpdateSources()) {
+      final start = (_ack[source] ?? first).clamp(first, end).toInt();
+      if (start == end) continue;
+      final incremental = await _postJson('$source/api/logs', {
+        'deviceId': deviceId(),
+        'appVersion': currentAppVersion(),
+        'text': lines.skip(start - first).join('\n'),
+        'session': AppLog._session,
+        'sequence': start,
+      });
+      // Only advance for a server that acknowledges durable history storage.
+      if (incremental == true) {
+        _ack[source] = end;
+      } else if (incremental == false) {
+        _ack.remove(source);
+      }
+    }
+  } finally {
+    _sendingLogs = false;
   }
 }
 
-String deviceId() {
-  final file = File('${currentAppDir()}\\device_id.txt');
-  if (file.existsSync()) {
-    final text = file.readAsStringSync().trim();
-    if (text.isNotEmpty) return text;
-  }
-  final id = '${Platform.localHostname}-${DateTime.now().millisecondsSinceEpoch}';
-  file.writeAsStringSync(id);
-  return id;
-}
+String deviceId() =>
+    resolveDeviceId(currentAppDir(), Platform.environment['LOCALAPPDATA']);
 
 Future<Map<String, dynamic>> collectHardware() async {
   final info = <String, dynamic>{
@@ -211,7 +225,7 @@ Future<bool> _postFile(String url, File file, String name) async {
   }
 }
 
-Future<void> _postJson(String url, Map<String, dynamic> payload) async {
+Future<bool?> _postJson(String url, Map<String, dynamic> payload) async {
   final client = HttpClient();
   try {
     final request = await client.postUrl(Uri.parse(url)).timeout(const Duration(seconds: 12));
@@ -219,8 +233,13 @@ Future<void> _postJson(String url, Map<String, dynamic> payload) async {
     request.headers.contentType = ContentType.json;
     request.add(utf8.encode(jsonEncode(payload)));
     final response = await request.close().timeout(const Duration(seconds: 12));
-    await response.drain<void>();
+    final body = await response.transform(utf8.decoder).join().timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) return null;
+    final data = jsonDecode(body);
+    if (data is! Map || data['ok'] != true) return null;
+    return data['incremental'] == true;
   } catch (_) {
+    return null;
   } finally {
     client.close(force: true);
   }
