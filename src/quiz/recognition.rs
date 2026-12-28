@@ -21,7 +21,9 @@ pub fn recognize(frame: &Bgr, bank: &[QuizItem]) -> Result<QuizHit> {
     } else {
         best_choice(&answer, &screen.options)
     };
-    if answer.is_empty() {
+    if revealed.is_some() && choice != revealed {
+        choice = revealed.clone();
+        answer.clear();
         if let Some(label) = revealed.as_deref() {
             if let Some(index) = ["A", "B", "C", "D"].iter().position(|item| *item == label) {
                 if let Some(option) = screen.options.get(index).filter(|text| !text.is_empty()) {
@@ -178,11 +180,33 @@ fn best_question<'a>(bank: &'a [QuizItem], ocr: &str) -> Option<(&'a QuizItem, f
     let mut best: Option<(&QuizItem, f32)> = None;
     for item in bank {
         let score = similarity(&item.question, ocr);
+        if score == 1.0 {
+            return Some((item, score));
+        }
         if best.as_ref().is_none_or(|(_, prev)| score > *prev) {
             best = Some((item, score));
         }
     }
     best.filter(|(_, score)| *score >= 0.55)
+}
+
+pub(super) fn exact_choice(hit: &QuizHit) -> bool {
+    if hit.revealed || hit.score != 1.0 || hit.options.len() != 4 || hit.clicks.len() != 4
+        || !usable_answer(&hit.answer) || normalize(&hit.question) != normalize(&hit.ocr_question)
+    {
+        return false;
+    }
+    let mut unique = std::collections::HashSet::new();
+    let mut matched = false;
+    for (i, option) in hit.options.iter().enumerate() {
+        if !usable_answer(option) || !unique.insert(fold_match(option)) {
+            return false;
+        }
+        if option.trim() == hit.answer.trim() {
+            matched = hit.choice.as_deref() == Some(["A", "B", "C", "D"][i]);
+        }
+    }
+    matched
 }
 
 pub(super) fn best_choice(answer: &str, options: &[String]) -> Option<String> {
@@ -820,8 +844,8 @@ fn split_row(frame: &Bgr, band: &Band) -> Result<(Vec<String>, Vec<(i32, i32)>)>
     };
     Ok((
         vec![
-            read_option(frame, band.x0, band.y0, mid, band.y1)?,
-            read_option(frame, mid, band.y0, band.x1 + 1, band.y1)?,
+            read_option(frame, band.x0, band.y0, mid, band.y1, cards.map(|pair| pair[0]))?,
+            read_option(frame, mid, band.y0, band.x1 + 1, band.y1, cards.map(|pair| pair[1]))?,
         ],
         clicks,
     ))
@@ -974,7 +998,38 @@ fn row_mid(frame: &Bgr, band: &Band) -> usize {
     mid.max(band.x0 + 8).min(band.x1.saturating_sub(8))
 }
 
-fn read_option(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize) -> Result<String> {
+fn read_option(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize, card: Option<(usize, usize)>) -> Result<String> {
+    if y1.saturating_sub(y0) > 40 {
+        // A wrapped answer can share a band with the player column and avatar.
+        // Use the card interior, not the midpoint of the visible text.
+        if let Some((left, right)) = card {
+            let w = right - left;
+            let a = left + w * 13 / 100;
+            let b = left + w * 78 / 100;
+            let mut lines = text_lines(frame, a, y0, b, y1);
+            // A single trailing character may form several short light bands.
+            if lines.len() >= 2 && lines[0].1 - lines[0].0 >= 16 {
+                let (top, end) = lines[0];
+                let lower = end + 2;
+                let bottom = (lower + end - top + 2).min(y1);
+                if bottom > lower + 12 && lines[1].0 < lower + 10 {
+                    lines = vec![(top, end), (lower, bottom)];
+                }
+            }
+            // A short single-line option can have a score overlay beneath it.
+            if lines.len() == 2 && glyph_span(frame, a, lines[0].0, b, lines[0].1)
+                .is_some_and(|(l, r)| r - l > w * 36 / 100)
+            {
+                let mut text = String::new();
+                for (top, bottom) in lines {
+                    let (l, r) = glyph_span(frame, a, top, b, bottom).unwrap_or((a,b));
+                    let part = ocr_option_rect(frame, l, top, r, bottom)?;
+                    text.push_str(&clean_option(&part));
+                }
+                if usable_answer(&text) && !text.contains("已选择") { return Ok(text); }
+            }
+        }
+    }
     let x0 = option_text_left(frame, x0, y0, x1, y1).unwrap_or(x0);
     let (x0, x1) = glyph_span(frame, x0, y0, x1, y1).unwrap_or((x0, x1));
     let text_x1 = option_text_right(frame, x0, y0, x1, y1);
@@ -1448,6 +1503,37 @@ fn glyph_box(frame: &Bgr, x0: usize, x1: usize, y0: usize, y1: usize) -> (usize,
     }
 }
 
+// Cache only raw OCR, never the selected answer, layout or reveal state.
+// Exact byte comparison also catches a single changed digit or punctuation mark.
+thread_local! {
+    static CROPS: std::cell::RefCell<std::collections::VecDeque<(bool, Bgr, String)>> =
+        const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+}
+
+fn cached_ocr(crop: Bgr, option: bool, infer: impl FnOnce(&Bgr) -> Result<String>) -> Result<String> {
+    if crop.data.len() > 256 * 1024 {
+        return infer(&crop);
+    }
+    CROPS.with(|cache| {
+        let mut entries = cache.borrow_mut();
+        if let Some(i) = entries.iter().position(|(kind, image, _)| {
+            *kind == option && image.width == crop.width && image.height == crop.height
+                && image.data == crop.data
+        }) {
+            let entry = entries.remove(i).unwrap();
+            let text = entry.2.clone();
+            entries.push_front(entry);
+            return Ok(text);
+        }
+        let text = infer(&crop)?;
+        if entries.len() >= 24 {
+            entries.pop_back();
+        }
+        entries.push_front((option, crop, text.clone()));
+        Ok(text)
+    })
+}
+
 fn ocr_option_rect(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize) -> Result<String> {
     let x0 = x0.min(frame.width);
     let y0 = y0.min(frame.height);
@@ -1460,9 +1546,11 @@ fn ocr_option_rect(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize) -> R
     if crop.width < 8 || crop.height < 6 {
         return Ok(String::new());
     }
-    let plain = predict(&crop)?.0;
-    let padded = predict(&pad_crop(&crop))?.0;
-    Ok(pick_option_ocr(&plain, &padded))
+    cached_ocr(crop, true, |image| {
+        let plain = predict(image)?.0;
+        let padded = predict(&pad_crop(image))?.0;
+        Ok(pick_option_ocr(&plain, &padded))
+    })
 }
 
 fn pick_option_ocr(plain: &str, padded: &str) -> String {
@@ -1518,5 +1606,47 @@ fn ocr_rect(frame: &Bgr, x0: usize, y0: usize, x1: usize, y1: usize) -> Result<S
     if crop.width < 8 || crop.height < 6 {
         return Ok(String::new());
     }
-    Ok(predict(&crop)?.0)
+    cached_ocr(crop, false, |image| Ok(predict(image)?.0))
+}
+
+#[cfg(test)]
+mod crop_tests {
+    use super::*;
+
+    #[test]
+    fn reuse_only_identical_pixels_dimensions_and_mode() {
+        let image = Bgr::new(2, 1, vec![0; 6]).unwrap();
+        let read = |s: &str| Ok(s.to_owned());
+        cached_ocr(image.clone(), false, |_| read("A")).unwrap();
+        assert_eq!(cached_ocr(image.clone(), false, |_| panic!()).unwrap(), "A");
+        assert_eq!(cached_ocr(image.clone(), true, |_| read("B")).unwrap(), "B");
+        let rotated = Bgr::new(1, 2, image.data.clone()).unwrap();
+        assert_eq!(cached_ocr(rotated, false, |_| read("C")).unwrap(), "C");
+        let mut changed = image;
+        changed.data[5] = 1;
+        assert_eq!(cached_ocr(changed, false, |_| read("D")).unwrap(), "D");
+    }
+
+    #[test]
+    #[ignore = "manual timing with local OCR model"]
+    fn repeat_frame_timing() {
+        let frame = load_bgr(&crate::paths::sample_path(&project_root(), "quiz.png")).unwrap();
+        crate::ocr::warmup().unwrap();
+        let mut timings = [Vec::new(), Vec::new()];
+        for _ in 0..5 {
+            CROPS.with(|cache| cache.borrow_mut().clear());
+            let mut previous = None;
+            for samples in &mut timings {
+                let start = Instant::now();
+                let hit = recognize(&frame, &[]).unwrap();
+                samples.push(start.elapsed().as_micros());
+                let current = (hit.ocr_question, hit.options, hit.clicks, hit.revealed);
+                if let Some(first) = previous.replace(current.clone()) {
+                    assert_eq!(first, current);
+                }
+            }
+        }
+        for samples in &mut timings { samples.sort_unstable(); }
+        eprintln!("median microseconds: cold={} repeat={}", timings[0][2], timings[1][2]);
+    }
 }

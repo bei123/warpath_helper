@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool> {
+pub(super) fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit, round_start: Instant) -> Result<bool> {
     let Some(choice) = hit.choice.as_deref() else {
         if !hit.answer.is_empty() {
             crate::logln!("已匹配答案，但没有对应到选项，未点击");
@@ -42,7 +42,12 @@ pub(super) fn click_hit(host: &Host, frame: &Bgr, hit: &QuizHit) -> Result<bool>
                 }
             }
         }
-        host.click_client_fast(click_x, click_y)?;
+        if attempt == 1 {
+            host.click_client_fast(click_x, click_y)?;
+        } else {
+            host.click_client(click_x, click_y)?;
+        }
+        crate::logln!("点击已发出：{choice}，首帧至松键 {} ms，第 {attempt} 次", round_start.elapsed().as_millis());
         if wait_option_selected(host, &selected_now) {
             crate::logln!("已点击选项 {choice}");
             return Ok(true);

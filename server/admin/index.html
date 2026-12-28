@@ -4,10 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>战火勋章助手 · 管理中心</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
   <symbol id="anchor" viewBox="0 0 24 24"><circle cx="12" cy="5" r="3"/><path d="M12 8v13M8 11h8M2 14q10 14 20 0M2 18v-4h4m12 0h4v4"/></symbol>
   <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></symbol>
   <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m6 9 3 3-3 3m6 0h5"/></symbol>
@@ -33,7 +34,7 @@
       <div class="brand"><svg class="logo"><use href="#anchor"/></svg><div>战火勋章助手<small>WARPATH / ADMIN</small></div></div>
       <nav aria-label="管理分类">
         <button v-for="t in tabs" :key="t.id" :aria-pressed="tab===t.id" @click="go(t.id)">
-          <svg><use :href="'#'+t.icon"/></svg>{{ t.name }}<b>{{ totals[t.id] }}</b>
+          <svg><use :href="'#'+t.icon"/></svg>{{ t.name }}<b>{{ t.id==='bank'?(pendingCount ?? ''):totals[t.id] }}</b>
         </button>
       </nav>
       <button class="logout" @click="logout"><svg><use href="#exit"/></svg>退出登录</button>
@@ -42,18 +43,20 @@
       <header><div><h1>{{ current.name }}</h1><p>{{ current.hint }}</p></div>
         <div class="actions">
           <span class="sync">上次刷新 {{ updated }}</span>
-          <button :disabled="loading" @click="load(token)"><svg><use href="#refresh"/></svg>{{ loading?'刷新中':'刷新' }}</button>
+          <button :disabled="loading" @click="tab==='bank' ? $refs.bank.reload() : load(token)"><svg><use href="#refresh"/></svg>{{ loading?'刷新中':'刷新' }}</button>
         </div>
       </header>
       <p class="error" v-if="error" role="alert">{{ error }}</p>
       <section v-if="tab==='devices'" class="metrics" aria-label="数据概览">
-        <button v-for="t in tabs" :key="t.id" @click="go(t.id)">
+        <button v-for="t in tabs.slice(0,3)" :key="t.id" @click="go(t.id)">
           <svg><use :href="'#'+t.icon"/></svg>
           <div>{{ {devices:'上报设备',logs:'日志行数',misses:'竞答文件'}[t.id] }}<strong>{{ totals[t.id].toLocaleString() }}</strong></div>
           <span>{{ t.id==='devices'?versions.length+' 个版本':t.id==='logs'?(logStats?'历史日志':logs.length+' 份快照'):'查看文件' }}</span>
         </button>
       </section>
-      <section class="panel">
+      <bank-panel v-if="tab==='bank'" ref="bank" :request="bankRequest" :time="time" :label="label"
+        @notify="notify" @logout="logout" @updated="pendingCount=$event;updated=new Date().toLocaleTimeString()"></bank-panel>
+      <section v-else class="panel">
         <div class="tools">
           <label class="search"><svg><use href="#search"/></svg>
             <input type="search" v-model="query" :placeholder="{devices:'搜索主机名、设备 ID、系统、IP 或 CPU', logs:'搜索日志内容、设备或版本',misses:'搜索文件名或设备'}[tab]" aria-label="搜索">
@@ -164,8 +167,73 @@
     <div v-if="toast" class="toast" role="status">{{ toast }}</div>
   </div>
 </div>
+<template id="bank-template">
+  <section class="panel bank">
+    <div class="tools">
+      <div class="levels">
+        <button v-for="(name,k) in labels" :aria-pressed="mode===k" @click="mode=k">{{name}} <b>{{data?.[k].length ?? '—'}}</b></button>
+      </div>
+      <label class="search"><svg><use href="#search"/></svg><input type="search" v-model="query" placeholder="搜索题目或答案" aria-label="搜索题库"></label>
+    </div>
+    <p class="error" role="alert" v-if="error && !active">{{error}}</p>
+    <div class="body" ref="list">
+      <div v-if="!visible.length" class="empty">
+        <svg><use href="#book"/></svg>
+        <strong>{{busy?'正在加载…':query?'没有匹配的题目':mode==='pending'?'暂无待审核题目':'暂无记录'}}</strong>
+        <button v-if="query" @click="query=''">清除搜索</button>
+      </div>
+      <table v-else class="question-list">
+        <thead><tr><th>题目</th><th>{{mode==='history'?'版本变更':mode==='pending'?'提交答案':'共享答案'}}</th><th>揭晓截图</th><th>时间</th><th>操作</th></tr></thead>
+        <tbody><tr v-for="r in visible" :key="mode+r.index">
+          <td><small v-if="mode==='pending'" :class="r.current?'warn':'info'">{{r.current?'答案冲突':'新增题目'}} · {{r.source==='client'?'客户端':'备用源'}}</small>
+            <small v-if="mode==='history'">#{{r.revision}} · {{actions[r.op]}}</small>
+            <button class="link" @click="open(r)">{{r.question}}</button></td>
+          <td v-if="mode==='history'">{{r.op==='reject'?'驳回：'+r.candidate:(r.before || '—')+' → '+(r.after || '已删除')}}</td>
+          <td v-else>{{r.answer}}<small v-if="mode==='pending' && r.current">当前：{{r.current}}</small></td>
+          <td><button v-if="r.shots.length" class="link" @click="open(r)">{{r.shots.length}} 张</button><small v-else>—</small></td>
+          <td>{{time(r.at || r.updatedAt || r.receivedAt)}}</td>
+          <td><button :disabled="busy" @click="open(r)">{{mode==='history'?'查看版本':mode==='pending'?'审核':'编辑'}}</button></td>
+        </tr></tbody>
+      </table>
+    </div>
+    <footer>共 {{rows.length}} 条<div class="actions">
+      <button :disabled="page===1" @click="page--">上一页</button>{{page}} / {{pages}}
+      <button :disabled="page===pages" @click="page++">下一页</button>
+    </div></footer>
+    <dialog ref="dialog" @cancel.prevent="!busy && close()" @click.self="!busy && close()">
+      <section v-if="active">
+        <header><h2>{{mode==='pending'?'审核题目':mode==='items'?'编辑答案':actions[active.op]+' · #'+active.revision}}</h2>
+          <button :disabled="busy" @click="close">关闭</button></header>
+        <h3>{{active.question}}</h3>
+        <p>当前共享答案：<strong>{{active.current || '未发布'}}</strong></p>
+        <p v-if="mode==='pending'">原始提交：{{active.answer}}</p>
+        <p v-if="mode==='history'">{{active.op==='reject'?'已驳回：'+active.candidate:'可恢复答案：'+(active.after ?? active.before)}}</p>
+        <label v-else>发布答案<input v-model="draft" maxlength="80" :disabled="busy" placeholder="输入正确答案"></label>
+        <div class="proof" v-if="shot">
+          <div class="actions"><strong>揭晓截图</strong>
+            <button :disabled="!photo" @click="showPhoto(photo-1)">上一张</button>{{photo+1}} / {{active.shots.length}}
+            <button :disabled="photo+1>=active.shots.length" @click="showPhoto(photo+1)">下一张</button></div>
+          <small>{{label(shot.deviceId)}} · {{time(shot.updatedAt)}}</small>
+          <p>识别结果：{{shot.choice}} {{shot.answer}} · 请以游戏绿框为准</p>
+          <a v-if="url" :href="url" target="_blank" rel="noopener"><img :src="url" alt="揭晓截图，点击打开原图"></a>
+          <button v-else-if="imageError" @click="showPhoto(photo)">{{imageError}}</button>
+          <small v-else>正在加载截图…</small>
+        </div>
+        <p v-else>{{evidenceError?'截图索引未加载，请刷新。':'暂无同题的揭晓截图'}}</p>
+        <p v-if="error" class="error" role="alert">{{error}}</p>
+        <div class="actions decisions">
+          <button v-if="mode==='items'" class="error" :disabled="busy" @click="save('delete')">删除题目</button>
+          <button v-if="mode==='pending'" :disabled="busy" @click="save('reject')">驳回</button>
+          <button v-if="mode!=='history'" class="primary" :disabled="busy || !draft.trim() || (mode==='items' && draft.trim()===active.answer)" @click="save(mode==='items'?'edit':'approve')">{{mode==='items'?'保存修改':'通过并发布'}}</button>
+          <button v-else-if="active.op!=='reject'" class="primary" :disabled="busy || active.current===(active.after ?? active.before)" @click="save('restore')">{{active.current===(active.after ?? active.before)?'当前答案相同':'恢复此答案'}}</button>
+        </div>
+      </section>
+    </dialog>
+  </section>
+</template>
 <script src="vue.global.prod.js"></script>
 <script src="log-view.js?v=3"></script>
-<script src="app.js?v=5"></script>
+<script src="bank.js?v=1"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

@@ -11,7 +11,6 @@ import 'telemetry.dart';
 const _bankUrl = 'https://i.dmzgame.com/warpath/wiki/json/db-dati.json';
 const _learnedUrls = [
   'https://relay.2000gallery.art/warpath/learned',
-  'https://warpath-quiz-bank.zhibei66.workers.dev/learned',
 ];
 
 class QuizPage extends StatefulWidget {
@@ -80,11 +79,13 @@ class _QuizPageState extends State<QuizPage> {
       if (items.isEmpty && file != null && file.existsSync()) {
         items = _decode(file.readAsStringSync());
       }
+      final localReveals = items.where((e) => e.version == 'local-reveal').toList();
       if (items.isEmpty || (refresh && !synced)) {
         items = await _downloadOfficial();
       }
       if (!synced) {
         items = _mergeLearned(items, await _downloadLearned());
+        items = _mergeLearned(items, localReveals);
       }
       if ((!synced || refresh) && file != null && items.isNotEmpty) {
         file.parent.createSync(recursive: true);
@@ -187,7 +188,7 @@ class _QuizPageState extends State<QuizPage> {
     for (final row in rows) {
       if (row is! Map) continue;
       final question = '${row['question'] ?? ''}'.trim();
-      if (question.isEmpty) continue;
+      if (question.isEmpty || question.contains('测试标记') || question.contains('并非游戏题目')) continue;
       items.add(_QuizItem(
         id: row['id'] is int ? row['id'] as int : int.tryParse('${row['id']}') ?? 0,
         question: question,

@@ -395,3 +395,74 @@ fn live_lobby_and_rest_screens_are_ignored() {
         assert!(recognize(&frame, &[]).is_err());
     }
 }
+
+#[test]
+fn fast_choice_requires_exact_complete_unique_options() {
+    let mut hit = QuizHit {
+        id: 279, version: "learned".into(), score: 1.0,
+        question: "研究城市表彰不需要什么？".into(),
+        ocr_question: "研究城市表彰不需要什么?".into(),
+        options: ["黄金", "城市贡献勋章", "资源", "弹药"].map(String::from).to_vec(),
+        choice: Some("D".into()), answer: "弹药".into(), revealed: false,
+        clicks: vec![(1, 1), (2, 1), (1, 2), (2, 2)],
+    };
+    assert!(exact_choice(&hit));
+    hit.revealed = true;
+    assert!(!exact_choice(&hit));
+    hit.revealed = false;
+    hit.options[0] = "弹药".into();
+    assert!(!exact_choice(&hit));
+    hit.options[0].clear();
+    assert!(!exact_choice(&hit));
+    hit.options[0] = "黄金".into();
+    hit.score = 0.98;
+    assert!(!exact_choice(&hit));
+}
+
+#[test]
+#[ignore = "requires the local December 28 quiz captures"]
+fn december_reveal_replay() {
+    let dir = project_root().join("dist/warpath_helper-1.3.5-quiz-test/quiz_misses");
+    for (stamp, answer) in [("182617_118", "弹药"), ("182651_113", "保留在界面上，直到领取奖励")] {
+        let frame = load_bgr(&dir.join(format!("learned_20261228_{stamp}.png"))).unwrap();
+        let hit = recognize(&frame, &[]).unwrap();
+        if stamp == "182651_113" {
+            assert_eq!(hit.options[2], "被新出现的任务替换");
+        }
+        assert!(hit.revealed);
+        assert_eq!(hit.choice.as_deref(), Some("D"));
+        assert_eq!(normalize(&hit.answer), normalize(answer));
+        let old = QuizItem {
+            id: 1, version: "learned".into(), question: hit.ocr_question,
+            answer: if stamp == "182651_113" { "被新出现的任务替换" } else { "黄金" }.into(),
+        };
+        let corrected = recognize(&frame, &[old]).unwrap();
+        assert_eq!(corrected.choice.as_deref(), Some("D"));
+        assert_eq!(normalize(&corrected.answer), normalize(answer));
+    }
+}
+
+#[test]
+fn stale_shared_answer_cannot_undo_local_reveal() {
+    let mut bank = sample_bank();
+    let stale = bank[0].clone();
+    remember_answer(&mut bank, &stale.question, "1938年", false);
+    merge_learned(&mut bank, &[stale.clone()]);
+    assert_eq!(bank[0].answer, "1938年");
+    let mut refreshed = vec![stale];
+    restore_reveals(&mut refreshed, &bank);
+    assert_eq!(refreshed[0].answer, "1938年");
+}
+
+#[test]
+fn cached_pollution_is_filtered_before_merging() {
+    let data = json!([
+        {"question": "测试标记题：并非游戏题目", "answer":"marker"},
+        {"question": "第一次世界大战中，飞机的主要用途是:", "answer":"侦香"},
+        {"question": "第一次世界大战中，飞机的主要用途是:", "answer":"另一个答案"}
+    ]);
+    let bank = parse_bank(data.to_string().as_bytes()).unwrap();
+    assert_eq!(bank.len(), 2);
+    assert_eq!(bank[0].answer, "侦查");
+    assert_eq!(bank[1].answer, "另一个答案");
+}

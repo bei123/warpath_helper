@@ -11,7 +11,7 @@ pub(super) fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: 
                 return;
             }
             bank[index].answer = answer.clone();
-            bank[index].version = "learned".into();
+            bank[index].version = "local-reveal".into();
             write_bank(bank);
             upload_learned(question, &answer, upload_async);
             crate::logln!("已用揭晓答案更新题库");
@@ -21,13 +21,29 @@ pub(super) fn remember_answer(bank: &mut Vec<QuizItem>, question: &str, answer: 
     let id = bank.iter().map(|item| item.id).max().unwrap_or(0) + 1;
     bank.push(QuizItem {
         id,
-        version: "learned".into(),
+        version: "local-reveal".into(),
         question: question.to_string(),
         answer: answer.clone(),
     });
     write_bank(bank);
     upload_learned(question, &answer, upload_async);
     crate::logln!("已把揭晓答案写入题库");
+}
+
+// Shared answers have no revision timestamps. A locally observed correction
+// wins until the game reveals a new answer for that same question.
+pub(super) fn restore_reveals(bank: &mut Vec<QuizItem>, local: &[QuizItem]) {
+    for row in local.iter().filter(|r| r.version == "local-reveal" && usable_answer(&r.answer)) {
+        let key = normalize(&row.question);
+        if let Some(entry) = bank.iter_mut().find(|r| normalize(&r.question) == key) {
+            entry.answer.clone_from(&row.answer);
+            entry.version.clone_from(&row.version);
+        } else {
+            let mut copy = row.clone();
+            copy.id = bank.iter().map(|r| r.id).max().unwrap_or(0) + 1;
+            bank.push(copy);
+        }
+    }
 }
 
 pub(super) fn merge_learned(bank: &mut Vec<QuizItem>, incoming: &[QuizItem]) -> usize {
@@ -40,7 +56,7 @@ pub(super) fn merge_learned(bank: &mut Vec<QuizItem>, incoming: &[QuizItem]) -> 
         }
         if let Some((index, score)) = best_bank_match(bank, question) {
             if score >= 0.82 {
-                if should_replace_answer(&bank[index].answer, &answer) {
+                if bank[index].version != "local-reveal" && should_replace_answer(&bank[index].answer, &answer) {
                     bank[index].answer = answer;
                     bank[index].version = "learned".into();
                     changed += 1;
@@ -102,6 +118,7 @@ pub fn load_bank(update: bool) -> Result<Vec<QuizItem>> {
             .cloned()
             .collect();
         merge_learned(&mut bank, &learned);
+        if update { restore_reveals(&mut bank, local_items); }
     }
     match fetch_learned() {
         Ok(remote) => {
@@ -191,19 +208,27 @@ pub(super) fn parse_bank(bytes: &[u8]) -> Result<Vec<QuizItem>> {
 pub(super) fn parse_bank_items(bytes: &[u8], allow_empty: bool) -> Result<Vec<QuizItem>> {
     let value: Value = serde_json::from_slice(bytes)?;
     let rows = value.as_array().context("题库顶层不是数组")?;
+    let repairs: Vec<Value> = serde_json::from_str(include_str!("../../server/learned-repairs.json"))?;
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         let Some(question) = row.get("question").and_then(Value::as_str) else {
             continue;
         };
-        if question.is_empty() {
+        if question.is_empty() || question.contains("测试标记") || question.contains("并非游戏题目") {
             continue;
         }
-        let answer = match row.get("answer") {
+        let mut answer = match row.get("answer") {
             Some(Value::String(text)) => decode_bank_answer(text.clone()),
             Some(other) => decode_bank_answer(other.to_string().trim_matches('"').to_string()),
             None => String::new(),
         };
+        // Repair before merging: old values can otherwise win the shorter-answer guard.
+        if let Some(fix) = repairs.iter().find(|r| {
+            r["bad"].as_str() == Some(answer.as_str())
+                && normalize(question) == normalize(r["question"].as_str().unwrap_or_default())
+        }) {
+            answer = fix["answer"].as_str().context("invalid learned repair")?.to_owned();
+        }
         items.push(QuizItem {
             id: row.get("id").and_then(Value::as_i64).unwrap_or(0),
             version: row.get("version").and_then(Value::as_str).unwrap_or("").to_string(),

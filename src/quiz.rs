@@ -135,6 +135,7 @@ pub fn run(args: QuizArgs) -> Result<()> {
     let mut cache: Option<QuizHit> = None;
     let mut stable_text = String::new();
     let mut stable_count = 0u8;
+    let mut round_start = Instant::now();
     let mut last_stamp = 0u64;
     let mut last_ok = false;
     let mut last_attempt = Instant::now() - Duration::from_secs(1);
@@ -148,7 +149,9 @@ pub fn run(args: QuizArgs) -> Result<()> {
         match host.capture_latest() {
             Ok(frame) => {
                 capture_retry.reset();
-                if quiz_frame_ready(&frame) {
+                let captured = started.elapsed();
+                let needs_reveal = cache.as_ref().is_some_and(|hit| !hit.ocr_question.is_empty() && hit.ocr_question != learned);
+                if needs_reveal && quiz_frame_ready(&frame) {
                     if let Some(choice) = scan_reveal_choice(&frame) {
                         if let Some(hit) = reveal_hit(cache.as_ref(), &choice) {
                             if hit.ocr_question != learned && usable_answer(&hit.answer) {
@@ -172,25 +175,36 @@ pub fn run(args: QuizArgs) -> Result<()> {
                 last_attempt = Instant::now();
                 match recognize(&frame, &bank) {
                     Ok(hit) => {
+                        let recognition = last_attempt.elapsed();
                         ocr_retry.reset();
+                        if stable_count == 0 {
+                            round_start = started;
+                        }
                         if question_formed(&hit.ocr_question) {
                             if similarity(&stable_text, &hit.ocr_question) >= 0.78 {
                                 stable_count = stable_count.saturating_add(1);
                             } else {
+                                round_start = started;
                                 stable_text = hit.ocr_question.clone();
                                 stable_count = 1;
                             }
                         } else {
                             stable_count = 0;
                         }
-                        let ready = !args.watch || stable_count >= 2;
+                        let fast = args.watch && args.click && stable_count == 1 && exact_choice(&hit);
+                        let ready = !args.watch || stable_count >= 2 || fast;
                         let key = format!("{}|{}", hit.ocr_question, hit.choice.as_deref().unwrap_or(""));
-                        let mut clicked_now = false;
+
                         if ready && args.click && !hit.revealed && key != clicked && !hit.ocr_question.is_empty() {
-                            match click_hit(&host, &frame, &hit) {
+                            let click_start = Instant::now();
+                            match click_hit(&host, &frame, &hit, round_start) {
                                 Ok(true) => {
                                     clicked = key.clone();
-                                    clicked_now = true;
+                                    crate::logln!(
+                                        "本轮用时 {} ms（首帧至选中，{}；末帧截图 {} ms，识别匹配 {} ms，点击确认 {} ms）",
+                                        round_start.elapsed().as_millis(), if fast { "单帧精确" } else { "稳定确认" }, captured.as_millis(),
+                                        recognition.as_millis(), click_start.elapsed().as_millis()
+                                    );
                                     last_ok = true;
                                 }
                                 Ok(false) => last_ok = false,
@@ -231,9 +245,6 @@ pub fn run(args: QuizArgs) -> Result<()> {
                                 record_miss(&frame, &hit);
                             }
                             report(&hit);
-                            if clicked_now {
-                                crate::logln!("本轮用时 {} ms", started.elapsed().as_millis());
-                            }
                         } else if !args.watch && hit.ocr_question.is_empty() {
                             crate::logln!("画面上没有读到题目");
                         }

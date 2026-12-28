@@ -37,6 +37,9 @@ function deviceMeta() {
 const DEVICE_DIR = path.join(DATA_DIR, 'devices');
 const LOG_DIR = path.join(DATA_DIR, 'logs');
 const MISS_DIR = path.join(DATA_DIR, 'misses');
+const { parseLearnedItem } = require('./learned-review');
+const { openBank, revealIndex } = require('./learned-admin');
+const PENDING_FILE = path.join(DATA_DIR, 'learned-pending.json');
 const LEARNED_FILE = path.join(DATA_DIR, 'learned.json');
 const GITHUB_REPO = process.env.GITHUB_REPO || 'bei123/warpath_helper';
 const SYNC_SECONDS = Number(process.env.SYNC_SECONDS || 300);
@@ -59,7 +62,7 @@ const LEARNED_SEED = [
   ['联盟军演活动期间，可以通过哪种方式获得军演捐献道具?', '消耗体力'],
   ['辖区事务每周哪一天的所有阶段均为“部队培养”？', '星期四'],
   ['雷达任务存储数量未达上限时，系统每隔多久补充一批任务？', '6小时'],
-  ['已经完成但尚未领取奖励的雷达任务，会怎样处理?', '被新出现的任务替换'],
+  ['已经完成但尚未领取奖励的雷达任务，会怎样处理?', '保留在界面上，直到领取奖励'],
   ['获取雷达任务时，未加入联盟的指挥官无法刷出哪种任务?', '战斗演练'],
   ['联盟军演战斗开始后，共有多少个军演建筑可以进攻?', '4个'],
   ['雷达达到多少级后，会解锁批量领取和一键完成功能?', '8级'],
@@ -89,7 +92,7 @@ ensureDir(DEVICE_DIR);
 ensureDir(LOG_DIR);
 ensureDir(MISS_DIR);
 const ADMIN_TOKEN = readAdminToken();
-let learnedBank = loadLearnedBank();
+let bank;
 
 function send(res, status, body, headers = {}) {
   const payload = Buffer.isBuffer(body) ? body : Buffer.from(body);
@@ -224,19 +227,6 @@ function readBody(req, limit = MAX_BODY) {
   });
 }
 
-function isLobbyText(text) {
-  return ['深夜已至', '报名人数', '积分进度', '参与联盟答', '联盟积分奖励', '个人积分进度'].some((needle) => text.includes(needle));
-}
-
-function parseLearnedItem(payload) {
-  if (!payload || typeof payload !== 'object') return null;
-  const question = String(payload.question || '').trim();
-  const answer = String(payload.answer || '').trim();
-  if (question.length < 6 || question.length > 180 || answer.length < 1 || answer.length > 80) return null;
-  if (isLobbyText(question) || isLobbyText(answer)) return null;
-  return { question, answer };
-}
-
 function publicLearnedItems(items) {
   return items.map((item) => ({
     id: item.id,
@@ -253,7 +243,7 @@ function loadLearnedBank() {
       if (Array.isArray(rows)) {
         return rows
           .map((row, index) => {
-            const parsed = parseLearnedItem(row);
+            const parsed = parseLearnedItem(row, true);
             if (!parsed) return null;
             return {
               id: Number(row.id) || index + 1,
@@ -265,7 +255,7 @@ function loadLearnedBank() {
           .filter(Boolean);
       }
     } catch {
-      // Fall through to the seed bank.
+      throw Error('Unable to read learned bank');
     }
   }
   const now = Date.now();
@@ -275,41 +265,6 @@ function loadLearnedBank() {
     answer,
     updatedAt: now,
   }));
-}
-
-function saveLearnedBank() {
-  fs.writeFileSync(LEARNED_FILE, JSON.stringify(learnedBank, null, 2));
-}
-
-function nextLearnedId() {
-  return learnedBank.reduce((max, item) => Math.max(max, Number(item.id) || 0), 0) + 1;
-}
-
-function upsertLearned(question, answer, { persist = true } = {}) {
-  const now = Date.now();
-  const existing = learnedBank.find((item) => item.question === question);
-  if (existing) {
-    const updated = existing.answer !== answer;
-    if (updated) {
-      existing.answer = answer;
-      existing.updatedAt = now;
-    }
-    if (persist) saveLearnedBank();
-    return { count: learnedBank.length, updated };
-  }
-  if (learnedBank.length >= MAX_LEARNED_ITEMS) {
-    const err = new Error('bank_full');
-    err.status = 507;
-    throw err;
-  }
-  learnedBank.push({
-    id: nextLearnedId(),
-    question,
-    answer,
-    updatedAt: now,
-  });
-  if (persist) saveLearnedBank();
-  return { count: learnedBank.length, updated: true };
 }
 
 function learnedWriteAllowed() {
@@ -333,31 +288,8 @@ async function syncLearnedFromCloudflare() {
   if (!response.ok) throw new Error(`Cloudflare learned failed ${response.status}`);
   const rows = await response.json();
   if (!Array.isArray(rows)) throw new Error('Cloudflare learned is not an array');
-  let added = 0;
-  for (const row of rows) {
-    const parsed = parseLearnedItem(row);
-    if (!parsed) continue;
-    if (learnedBank.some((item) => item.question === parsed.question)) continue;
-    upsertLearned(parsed.question, parsed.answer, { persist: false });
-    added += 1;
-  }
-  if (added > 0 || !fs.existsSync(LEARNED_FILE)) saveLearnedBank();
-  if (added > 0) console.log(`Learned bank synced ${added} new items from Cloudflare`);
-}
+  bank.queue(rows.map(row => parseLearnedItem(row)).filter(Boolean), 'cloudflare');
 
-async function forwardLearnedToCloudflare(question, answer) {
-  const response = await fetch(CLOUDFLARE_LEARNED_URL, {
-    method: 'POST',
-    headers: {
-      'User-Agent': 'warpath_helper',
-      Authorization: `Bearer ${LEARNED_TOKEN}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ question, answer }),
-  });
-  if (!response.ok) {
-    throw new Error(`Cloudflare learned upload failed ${response.status}`);
-  }
 }
 
 function missFileName(value) {
@@ -473,10 +405,30 @@ async function handle(req, res) {
     return serveAdminFile(res, pathname.slice('/admin/'.length));
   }
 
+  if (pathname === '/api/admin/bank' || pathname === '/api/admin/bank/reveals') {
+    if (!ADMIN_TOKEN || req.headers.authorization !== 'Bearer ' + ADMIN_TOKEN) {
+      return sendJson(res, 401, {error:'unauthorized'});
+    }
+    if (pathname.endsWith('/reveals')) {
+      if (req.method !== 'GET') return sendJson(res, 405, {error:'method'});
+      return sendJson(res, 200, {items:await revealIndex(MISS_DIR, listMisses())});
+    }
+    if (req.method === 'POST') {
+      try {
+        bank.change(JSON.parse((await readBody(req, 4096)).toString('utf8')));
+      } catch (err) {
+        if (err instanceof SyntaxError) return sendJson(res,400,{error:'invalid'});
+        if (err.status) return sendJson(res,err.status,{error:err.message});
+        throw err;
+      }
+    } else if (req.method !== 'GET') return sendJson(res,405,{error:'method'});
+    return sendJson(res, 200, bank.snapshot());
+  }
+
   if (req.method === 'GET' && pathname === '/learned') {
-    return send(res, 200, JSON.stringify(publicLearnedItems(learnedBank)), {
+    return send(res, 200, JSON.stringify(publicLearnedItems(bank.items)), {
       'Content-Type': 'application/json; charset=utf-8',
-      'Cache-Control': 'public, max-age=15',
+      'Cache-Control': 'no-store',
     });
   }
 
@@ -493,11 +445,10 @@ async function handle(req, res) {
     const parsed = parseLearnedItem(payload);
     if (!parsed) return sendJson(res, 400, { error: 'invalid_item' });
     try {
-      const result = upsertLearned(parsed.question, parsed.answer);
-      forwardLearnedToCloudflare(parsed.question, parsed.answer).catch((err) => {
-        console.log(`Cloudflare learned forward skipped: ${err instanceof Error ? err.message : err}`);
+      const result = bank.queue([parsed], 'client');
+      return sendJson(res, result.pending ? 202 : 200, {
+        ok: true, pending: result.pending, updated: false, count: bank.items.length,
       });
-      return sendJson(res, 200, { ok: true, ...result });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'upsert_failed';
       const status = err && err.status ? err.status : 500;
@@ -651,6 +602,10 @@ async function handle(req, res) {
 
 let store;
 async function main() {
+  bank = openBank(DATA_DIR, () => ({
+    items: loadLearnedBank(),
+    pending: fs.existsSync(PENDING_FILE) ? JSON.parse(fs.readFileSync(PENDING_FILE,'utf8')) : []
+  }), MAX_LEARNED_ITEMS);
   if (process.env.WARPATH_STORAGE === 'mysql') {
     store = await require('./mysql-store').openStore(process.env, () => {
       const backup = path.join(DATA_DIR, 'before-mysql-' + Date.now());
@@ -677,7 +632,6 @@ async function main() {
   try {
     await syncLearnedFromCloudflare();
   } catch (err) {
-    if (!fs.existsSync(LEARNED_FILE)) saveLearnedBank();
     console.log(`Learned bank sync skipped: ${err instanceof Error ? err.message : err}`);
   }
   if (!fs.existsSync(path.join(UPDATE_DIR, 'latest.json'))) {

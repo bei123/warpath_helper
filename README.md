@@ -61,7 +61,7 @@ dist\warpath_helper\warpath_helper_ui.exe
 
 如果识别到题目但题库里搜不到，会立刻把当前画面存到 `quiz_misses\`，并附上识别出的题目和选项。题目还在淡入、休息提示或报名页时不会记未命中。倒计时结束后正确答案只会闪一下，助手会立刻抓住绿色「正确」选项，用揭晓前缓存的选项文字写入本地题库；只有题目足够接近时才会更新已有条目，下次就能直接匹配。
 
-题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。揭晓后记下的新题会写进本地题库，并自动上传到共享题库。共享题库优先使用 `https://relay.2000gallery.art/warpath/learned`，连不上时再改用 Cloudflare。其他设备打开助手或开始抢答时会自动合并这些新题。点「更新题库」会重新下载官方题库，同时保留已经学会的题目。
+题库来自 `https://i.dmzgame.com/warpath/wiki/json/db-dati.json`，下载一次后在本地搜索。揭晓后记下的新题会立刻写进本地题库，并提交到 `https://relay.2000gallery.art/warpath/learned` 等待管理后台复核。复核通过后，其他设备打开助手或开始抢答时会合并这些新题。本机刚揭晓的答案不会被尚未更新的共享题库覆盖。点「更新题库」会重新下载官方题库，同时保留已经学会的题目。
 
 ### 蛋糕冲分
 
@@ -99,7 +99,7 @@ dist\warpath_helper\warpath_helper_ui.exe
 
 ## 自建更新服务
 
-自建更新源是 Node 服务，可部署到 Windows 或 Linux。需要 Node.js 18 或更高版本，没有额外 npm 依赖。启动后会自动从公开仓库的 GitHub Release 拉取安装包，默认每 5 分钟检查一次。GitHub 版本不高于本地时，会继续使用当前包。服务同时提供共享题库 `GET/POST /learned`。
+自建更新源是 Node 服务，可部署到 Windows 或 Linux。需要 Node.js 18 或更高版本，没有额外 npm 依赖。启动后会自动从公开仓库的 GitHub Release 拉取安装包，默认每 5 分钟检查一次。GitHub 版本不高于本地时，会继续使用当前包。服务同时提供共享题库 `GET/POST /learned`。客户端提交的新答案会进入待审核队列，管理页「题库管理」通过后才会发布。
 
 Windows 本机：
 

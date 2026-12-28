@@ -47,31 +47,20 @@ pub(super) fn upload_learned(question: &str, answer: &str, upload_async: bool) {
         return;
     }
     let job = move || {
-        let result = (|| -> Result<()> {
+        let result = (|| -> Result<bool> {
             let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
             runtime.block_on(async {
                 let client = http_client(8)?;
-                let mut last_err = None;
-                for url in LEARNED_URLS {
-                    match client
-                        .post(*url)
-                        .bearer_auth(LEARNED_TOKEN)
-                        .json(&json!({ "question": question, "answer": answer }))
-                        .send()
-                        .await
-                    {
-                        Ok(response) => match response.error_for_status() {
-                            Ok(_) => return Ok(()),
-                            Err(err) => last_err = Some(err.into()),
-                        },
-                        Err(err) => last_err = Some(err.into()),
-                    }
-                }
-                Err(last_err.unwrap_or_else(|| anyhow::anyhow!("共享题库地址为空")))
+                let response = client.post(LEARNED_URLS[0])
+                    .bearer_auth(LEARNED_TOKEN)
+                    .json(&json!({ "question": question, "answer": answer }))
+                    .send().await?.error_for_status()?;
+                Ok(response.status() == reqwest::StatusCode::ACCEPTED)
             })
         })();
         match result {
-            Ok(()) => crate::logln!("已上传共享题库"),
+            Ok(true) => crate::logln!("已提交共享题库，等待复核"),
+            Ok(false) => crate::logln!("共享题库已收录该答案"),
             Err(err) => crate::logln!("共享题库上传失败：{err}"),
         }
     };

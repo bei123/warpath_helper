@@ -5,10 +5,13 @@
     { id: 'devices', name: '设备管理', icon: 'screen', hint: '查看设备配置、客户端版本和最后上报时间' },
     { id: 'logs', name: '运行日志', icon: 'terminal', hint: '时间来自客户端，级别按内容推断' },
     { id: 'misses', name: '未命中记录', icon: 'image', hint: '查看未命中与已学习的竞答截图和文本' },
+    { id:'bank', name:'题库管理', icon:'book', hint:'审核共享答案，核对揭晓截图，恢复单题历史版本' },
   ];
   const levels = { all: '全部', error: '错误', warn: '警告', info: '信息' };
   const app = Vue.createApp({
+    components: { BankPanel: window.BankPanel },
     data: () => ({
+      pendingCount:null,
       tabs, levels, token: '', input: '', loading: false, error: '', updated: '',
       logStats: null, logTotal: 0, tab: 'devices', devices: [], logs: [], misses: [], query: '', device: '', version: '',
       level: 'all', kind: '', page: 1, newest: true, wrap: true, auto: false,
@@ -39,6 +42,7 @@
       totals() { return { devices: this.devices.filter(d => !d.archived).length, logs: this.logStats ? this.logTotal : this.rows.length, misses: this.misses.length }; },
       needle() { return this.query.trim().toLowerCase(); },
       matches() {
+        if(this.tab==='bank') return [];
         const data = this.tab === 'logs' ? this.rows : this[this.tab];
         return data.filter(item => {
           if (this.tab === 'devices' && !!item.archived !== this.archived) return false;
@@ -64,7 +68,7 @@
         return this.newest ? rows : rows.slice().sort((a, b) => a.order - b.order ||
           a.deviceId.localeCompare(b.deviceId) || a.index - b.index);
       },
-      perPage() { return { devices: 15, logs: 50, misses: 24 }[this.tab]; },
+      perPage() { return { devices: 15, logs: 50, misses: 24, bank:20 }[this.tab]; },
       pages() { return Math.max(1, Math.ceil(this.resultCount / (this.paged ? 100 : this.perPage))); },
       visible() { return this.paged ? this.logs : this.filtered.slice((this.page - 1) * this.perPage, this.page * this.perPage); },
       filters() { return [this.archived, this.tab, this.query, this.device, this.level, this.kind, this.version, this.newest]; },
@@ -109,6 +113,27 @@
       },
       reset() { this.archived = false; this.query = this.device = this.kind = this.version = ''; this.level = 'all'; this.page = 1; },
       go(tab, device = '') { this.reset(); this.tab = tab; this.device = device; this.close(); },
+      async bankRequest(path, signal, body) {
+        if (path.startsWith('misses/')) return this.request(path,this.token,true,signal);
+        const controller = new AbortController();
+        const abort = () => controller.abort();
+        signal.addEventListener('abort',abort);
+        const timer = setTimeout(abort,20000);
+        try {
+          const res = await fetch(base+path, {
+            method: body ? 'POST' : 'GET', signal:controller.signal, cache:'no-store',
+            headers:{ Authorization:'Bearer '+this.token, 'Content-Type':'application/json' },
+            body:body ? JSON.stringify(body) : undefined,
+          });
+          if (res.status === 401) throw new Error('unauthorized');
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error);
+          return data;
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener('abort',abort);
+        }
+      },
       async request(path, token, blob = false, signal) {
         const controller = new AbortController();
         const abort = () => controller.abort();
@@ -163,7 +188,7 @@
         } finally { if (this.generation === generation) this.loading = false; }
       },
       logout() {
-        this.generation++;
+        this.generation++; this.pendingCount=null;
         this.go('devices');
         this.resetPreview();
         this.auto = this.loading = false;

@@ -250,14 +250,14 @@ impl Host {
     }
 
     pub fn click_client(&self, x: i32, y: i32) -> Result<()> {
-        self.click_client_hold(x, y, 90)
+        self.click_client_hold(x, y, 40, 90)
     }
 
     pub fn click_client_fast(&self, x: i32, y: i32) -> Result<()> {
-        self.click_client_hold(x, y, 70)
+        self.click_client_hold(x, y, 12, 38)
     }
 
-    fn click_client_hold(&self, x: i32, y: i32, hold_ms: u64) -> Result<()> {
+    fn click_client_hold(&self, x: i32, y: i32, move_ms: u64, hold_ms: u64) -> Result<()> {
         self.check()?;
         let bounds = self.read_geometry()?;
         if !(0 <= x && x < bounds[2] && 0 <= y && y < bounds[3]) {
@@ -267,7 +267,7 @@ impl Host {
         let screen_y = bounds[1] + y;
         set_cursor_pos(screen_x, screen_y)?;
         send_mouse_at(screen_x, screen_y, MOUSEEVENTF_MOVE)?;
-        std::thread::sleep(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(move_ms));
         self.check()?;
         let mut actual = POINT::default();
         unsafe { GetCursorPos(&mut actual)? };

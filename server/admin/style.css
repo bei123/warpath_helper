@@ -120,3 +120,45 @@ pre{background:var(--bg);padding:16px;margin-top:16px;border-radius:10px}
   .logs td:first-child{font-size:12px}.logs tr{grid-template-columns:88px minmax(0,1fr) auto 30px}
   .gallery{grid-template-columns:1fr}.devices td{font-size:12px}
 }
+
+.bank .tools,.bank .actions{flex-wrap:wrap}
+.bank .levels{flex-wrap:wrap}
+.bank .search{max-width:380px;margin-left:auto}
+.bank .question-list{min-width:740px}
+.question-list th:nth-child(2){width:24%}
+.question-list th:nth-child(3){width:90px}
+.question-list th:nth-child(4){width:120px}
+.question-list th:last-child{width:110px}
+.bank small{display:block;overflow-wrap:anywhere}
+.bank .link{white-space:normal;overflow-wrap:anywhere}
+.bank>p{padding:0 18px 12px}
+.bank h3{overflow-wrap:anywhere}
+.bank dialog input{display:block;width:100%;margin:6px 0 14px}
+.bank .proof{padding:14px;background:var(--bg);border-radius:10px}
+.bank .proof strong{margin-right:auto}
+.bank .proof small{margin-top:8px}
+.bank .proof p{margin:5px 0}
+.bank .proof img{max-height:36vh;cursor:zoom-in}
+.bank .decisions{position:sticky;bottom:0;padding:16px 0;background:var(--panel);justify-content:flex-end}
+.bank .decisions .error{margin-right:auto}
+@media(max-width:760px){
+  nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bank .search{max-width:none;flex-basis:100%}
+  .bank .levels button{padding:0 6px}
+  .bank dialog section{padding:12px}
+}
+
+@media(max-width:760px){
+  .bank .question-list,.bank tbody{display:block;min-width:0}
+  .question-list thead{display:none}
+  .question-list tr{display:grid;grid-template-columns:1fr auto;align-items:center;padding:13px;gap:6px;border-bottom:1px solid var(--line)}
+  .question-list td{height:auto;border:0;padding:0;min-width:0}
+  .question-list td:nth-child(-n+2){grid-column:1/-1}
+  .question-list td:nth-child(4){color:var(--muted);font-size:12px}
+  .question-list td:last-child{grid-column:2;grid-row:3/5}
+  .question-list td:nth-child(3) small{display:none}
+  .question-list td:nth-child(3) button:before{content:"揭晓截图 · "}
+  .question-list td:last-child button{height:32px}
+  .bank .proof{padding:10px}
+  .bank .proof .actions button{padding:0 7px}
+}

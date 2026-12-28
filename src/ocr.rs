@@ -117,23 +117,26 @@ pub fn predict(crop: &Bgr) -> Result<(String, Vec<f32>)> {
     let (width, chw) = resize_rec(crop);
     let input = Array4::from_shape_vec((1, 3, 48, width), chw)?;
     let mut guard = engine()?;
-    let chars = guard.chars.clone();
+    let Engine { session, chars } = &mut *guard;
     let (ids, conf) = {
-        let outputs = ort_err(guard.session.run(ort::inputs![ort_err(TensorRef::from_array_view(input.view()))?]))?;
+        let outputs = ort_err(session.run(ort::inputs![ort_err(TensorRef::from_array_view(input.view()))?]))?;
         let array = ort_err(outputs[0].try_extract_array::<f32>())?;
         let shape = array.shape().to_vec();
         if shape.len() != 3 {
             bail!("unexpected OCR output shape {shape:?}");
         }
         let steps = shape[1];
+        let scores = array.as_slice().context("non-contiguous OCR scores")?;
+        if shape[0] == 0 || shape[2] == 0 {
+            bail!("empty OCR output");
+        }
         let classes = shape[2];
         let mut ids = Vec::with_capacity(steps);
         let mut conf = Vec::with_capacity(steps);
-        for t in 0..steps {
+        for row in scores.chunks_exact(classes).take(steps) {
             let mut best_i = 0usize;
             let mut best_v = f32::NEG_INFINITY;
-            for c in 0..classes {
-                let v = array[[0, t, c]];
+            for (c, &v) in row.iter().enumerate() {
                 if v > best_v {
                     best_v = v;
                     best_i = c;
@@ -144,7 +147,7 @@ pub fn predict(crop: &Bgr) -> Result<(String, Vec<f32>)> {
         }
         (ids, conf)
     };
-    drop(guard);
+
     let mut text = String::new();
     let mut kept = Vec::new();
     for (i, id) in ids.iter().enumerate() {
